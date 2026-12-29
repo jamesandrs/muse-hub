@@ -9,7 +9,11 @@ kotlin { jvmToolchain(21) }
 
 android {
     namespace = "com.bidunnn.musehub.feature.hub"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
     defaultConfig { minSdk = 29 }
     buildFeatures { compose = true }
 }
