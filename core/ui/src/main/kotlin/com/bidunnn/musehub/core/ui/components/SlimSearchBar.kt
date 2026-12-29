@@ -1,0 +1,66 @@
+package com.bidunnn.musehub.core.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.unit.dp
+import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
+import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
+
+@Composable
+fun SlimSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MuseHubTheme.colors
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier = modifier
+            .height(36.dp)
+            .clip(shape)
+            .background(colors.bgSurface)
+            .border(1.dp, colors.borderSubtle, shape)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        MuseSearchIcon(tint = colors.textTertiary, size = 15.dp)
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) {
+                Text(placeholder, style = MuseHubTextStyles.Body, color = colors.textTertiary, maxLines = 1)
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MuseHubTextStyles.Body.copy(color = colors.textPrimary),
+                cursorBrush = SolidColor(colors.textPrimary),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (query.isNotEmpty()) {
+            Text(
+                text = "Clear",
+                style = MuseHubTextStyles.Meta,
+                color = colors.textTertiary,
+                modifier = Modifier.clickable { onQueryChange("") },
+            )
+        }
+    }
+}
