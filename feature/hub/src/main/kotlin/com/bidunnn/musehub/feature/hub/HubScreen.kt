@@ -50,7 +50,9 @@ import com.bidunnn.musehub.core.ui.components.ApprovalRowAction
 import com.bidunnn.musehub.core.ui.components.InlineApprovalRow
 import com.bidunnn.musehub.core.ui.components.MusePinIcon
 import com.bidunnn.musehub.core.ui.components.MusePlusIcon
+import com.bidunnn.musehub.core.ui.components.MuseChevronRightIcon
 import com.bidunnn.musehub.core.ui.components.MuseSplitIcon
+import com.bidunnn.musehub.core.ui.components.MuseSwapIcon
 import com.bidunnn.musehub.core.ui.components.QuotaRingAvatar
 import com.bidunnn.musehub.core.ui.components.RouteStatusPill
 import com.bidunnn.musehub.core.ui.components.SlimSearchBar
@@ -68,6 +70,7 @@ fun HubRoute(
     onOpenAccount: (String) -> Unit,
     onOpenSplit: () -> Unit,
     onOpenNetwork: () -> Unit,
+    onOpenBroadcast: () -> Unit = {},
     viewModel: HubViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -245,6 +248,21 @@ fun HubRoute(
                             onDeny = { pendingItem?.let { viewModel.denyPending(it.request.approvalId) } },
                         )
                     }
+                }
+            }
+        }
+        val lowAcc = state.allAccounts.firstOrNull { !it.isSleeping && (it.quotaWeeklyPercent ?: 100) < 20 }
+        val targetAcc = if (lowAcc != null) state.allAccounts.filter { it.id != lowAcc.id && !it.isSleeping && (it.quotaWeeklyPercent ?: 0) >= 50 }.maxByOrNull { it.quotaWeeklyPercent ?: 0 } else null
+        if (lowAcc != null && targetAcc != null) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp)).clickable(onClick = onOpenBroadcast).padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MuseSwapIcon(tint = colors.statusReview, size = 15.dp)
+                    Text("${lowAcc.displayName} ${lowAcc.quotaWeeklyPercent}% -> Move chat to ${targetAcc.displayName} (${targetAcc.quotaWeeklyPercent}%)", style = MuseHubTextStyles.Meta, color = colors.textSecondary, modifier = Modifier.weight(1f), maxLines = 1)
+                    MuseChevronRightIcon(tint = colors.textTertiary, size = 14.dp)
                 }
             }
         }

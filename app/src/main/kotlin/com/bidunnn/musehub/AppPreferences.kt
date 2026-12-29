@@ -17,20 +17,19 @@ class AppPreferences @Inject constructor(
 ) {
     private val themeKey = stringPreferencesKey("theme_mode")
     private val flagSecureKey = booleanPreferencesKey("flag_secure")
+    private val hidePreviewsKey = booleanPreferencesKey("hide_notification_previews")
+    private val biometricLockKey = booleanPreferencesKey("biometric_lock")
 
     val themeMode: Flow<ThemeMode> = dataStore.data.map { prefs ->
         prefs[themeKey]?.let { raw -> runCatching { ThemeMode.valueOf(raw) }.getOrNull() } ?: ThemeMode.SYSTEM
     }
 
-    val flagSecureEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
-        prefs[flagSecureKey] ?: false
-    }
+    val flagSecureEnabled: Flow<Boolean> = dataStore.data.map { it[flagSecureKey] ?: false }
+    val hideNotificationPreviews: Flow<Boolean> = dataStore.data.map { it[hidePreviewsKey] ?: false }
+    val biometricLockEnabled: Flow<Boolean> = dataStore.data.map { it[biometricLockKey] ?: false }
 
-    suspend fun setThemeMode(mode: ThemeMode) {
-        dataStore.edit { it[themeKey] = mode.name }
-    }
-
-    suspend fun setFlagSecure(enabled: Boolean) {
-        dataStore.edit { it[flagSecureKey] = enabled }
-    }
+    suspend fun setThemeMode(mode: ThemeMode) { dataStore.edit { it[themeKey] = mode.name } }
+    suspend fun setFlagSecure(enabled: Boolean) { dataStore.edit { it[flagSecureKey] = enabled } }
+    suspend fun setHidePreviews(enabled: Boolean) { dataStore.edit { it[hidePreviewsKey] = enabled } }
+    suspend fun setBiometricLock(enabled: Boolean) { dataStore.edit { it[biometricLockKey] = enabled } }
 }

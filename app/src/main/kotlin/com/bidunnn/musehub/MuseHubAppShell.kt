@@ -43,10 +43,13 @@ import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
 import com.bidunnn.musehub.core.ui.theme.ThemeMode
 import com.bidunnn.musehub.feature.hub.HubRoute
-import com.bidunnn.musehub.feature.more.MoreScreen
+import com.bidunnn.musehub.feature.more.DownloadsStatsRoute
+import com.bidunnn.musehub.feature.more.MoreRoute
 import com.bidunnn.musehub.feature.network.NetworkRoute
 import com.bidunnn.musehub.feature.queue.QueueRoute
 import com.bidunnn.musehub.feature.spoof.SpoofRoute
+import com.bidunnn.musehub.feature.vault.BroadcastRoute
+import com.bidunnn.musehub.feature.vault.VaultRoute
 import com.bidunnn.musehub.feature.workspace.WorkspaceRoute
 
 private enum class TopTab(val label: String) { HUB("Hub"), QUEUE("Queue"), NETWORK("Network"), MORE("More") }
@@ -55,12 +58,17 @@ private sealed interface AppRoute {
     data class Tab(val tab: TopTab) : AppRoute
     data class Workspace(val accountId: String) : AppRoute
     data class Spoof(val accountId: String) : AppRoute
+    data object Vault : AppRoute
+    data object Broadcast : AppRoute
+    data object DownloadsStats : AppRoute
 }
 
 @Composable
 fun MuseHubAppShell(
     themeMode: ThemeMode,
     flagSecureEnabled: Boolean,
+    hideNotificationPreviews: Boolean,
+    biometricLockEnabled: Boolean,
     pendingCount: Int,
     deepLinkAccountId: String?,
     onDeepLinkConsumed: () -> Unit,
@@ -68,6 +76,8 @@ fun MuseHubAppShell(
     isolationPassed: Boolean?,
     onThemeChange: (ThemeMode) -> Unit,
     onFlagSecureChange: (Boolean) -> Unit,
+    onHidePreviewsChange: (Boolean) -> Unit,
+    onBiometricLockChange: (Boolean) -> Unit,
     onRunIsolationSelfTest: () -> Unit,
 ) {
     val backStack = remember { mutableStateListOf<AppRoute>(AppRoute.Tab(TopTab.HUB)) }
@@ -84,8 +94,9 @@ fun MuseHubAppShell(
         }
     }
 
-    BackHandler(enabled = backStack.size > 1) { backStack.removeAt(backStack.lastIndex) }
+    fun pop() { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) else { backStack.clear(); backStack.add(AppRoute.Tab(TopTab.HUB)) } }
     fun selectTab(tab: TopTab) { backStack.clear(); backStack.add(AppRoute.Tab(tab)) }
+    BackHandler(enabled = backStack.size > 1) { pop() }
 
     val body: @Composable () -> Unit = {
         when (current) {
@@ -94,30 +105,38 @@ fun MuseHubAppShell(
                     onOpenAccount = { id -> backStack.add(AppRoute.Workspace(id)) },
                     onOpenSplit = { backStack.add(AppRoute.Workspace("split")) },
                     onOpenNetwork = { selectTab(TopTab.NETWORK) },
+                    onOpenBroadcast = { backStack.add(AppRoute.Broadcast) },
                 )
                 TopTab.QUEUE -> QueueRoute(onOpenAccount = { id -> backStack.add(AppRoute.Workspace(id)) })
                 TopTab.NETWORK -> NetworkRoute()
-                TopTab.MORE -> MoreScreen(
+                TopTab.MORE -> MoreRoute(
                     themeMode = themeMode,
                     flagSecureEnabled = flagSecureEnabled,
+                    hideNotificationPreviews = hideNotificationPreviews,
+                    biometricLockEnabled = biometricLockEnabled,
                     isolationStatusLabel = isolationStatusLabel,
                     isolationPassed = isolationPassed,
                     onThemeChange = onThemeChange,
                     onFlagSecureChange = onFlagSecureChange,
+                    onHidePreviewsChange = onHidePreviewsChange,
+                    onBiometricLockChange = onBiometricLockChange,
                     onRunIsolationSelfTest = onRunIsolationSelfTest,
+                    onOpenVault = { backStack.add(AppRoute.Vault) },
+                    onOpenBroadcast = { backStack.add(AppRoute.Broadcast) },
+                    onOpenDownloadsStats = { backStack.add(AppRoute.DownloadsStats) },
                 )
             }
             is AppRoute.Workspace -> WorkspaceRoute(
                 accountId = current.accountId,
-                onBackHome = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) else selectTab(TopTab.HUB) },
+                onBackHome = ::pop,
                 onSwitchAccount = { nextId -> backStack[backStack.lastIndex] = AppRoute.Workspace(nextId) },
                 onOpenSpoof = { id -> backStack.add(AppRoute.Spoof(id)) },
                 onOpenNetwork = { selectTab(TopTab.NETWORK) },
             )
-            is AppRoute.Spoof -> SpoofRoute(
-                accountId = current.accountId,
-                onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) else selectTab(TopTab.HUB) },
-            )
+            is AppRoute.Spoof -> SpoofRoute(accountId = current.accountId, onBack = ::pop)
+            AppRoute.Vault -> VaultRoute(onBack = ::pop, onOpenBroadcast = { backStack.add(AppRoute.Broadcast) })
+            AppRoute.Broadcast -> BroadcastRoute(onBack = ::pop)
+            AppRoute.DownloadsStats -> DownloadsStatsRoute(onBack = ::pop)
         }
     }
 
