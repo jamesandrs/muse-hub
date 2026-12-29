@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,6 +32,13 @@ fun SlimSearchBar(
 ) {
     val colors = MuseHubTheme.colors
     val shape = RoundedCornerShape(18.dp)
+
+    // Create a TextFieldState that syncs with the incoming `query` string.
+    val state = rememberTextFieldState(
+        initialText = query,
+        onTextChanged = { onQueryChange(it.toString()) }
+    )
+
     Row(
         modifier = modifier
             .height(36.dp)
@@ -42,24 +51,26 @@ fun SlimSearchBar(
     ) {
         MuseSearchIcon(tint = colors.textTertiary, size = 15.dp)
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (query.isEmpty()) {
+            if (state.text.isEmpty()) {
                 Text(placeholder, style = MuseHubTextStyles.Body, color = colors.textTertiary, maxLines = 1)
             }
             BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
+                state = state,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 textStyle = MuseHubTextStyles.Body.copy(color = colors.textPrimary),
                 cursorBrush = SolidColor(colors.textPrimary),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (query.isNotEmpty()) {
+        if (state.text.isNotEmpty()) {
             Text(
                 text = "Clear",
                 style = MuseHubTextStyles.Meta,
                 color = colors.textTertiary,
-                modifier = Modifier.clickable { onQueryChange("") },
+                modifier = Modifier.clickable {
+                    // Programmatically clear the text via state.edit
+                    state.edit { replace(0, length, "") }
+                },
             )
         }
     }
