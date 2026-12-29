@@ -6,7 +6,7 @@ kotlin { jvmToolchain(21) }
 
 android {
     namespace = "com.bidunnn.musehub.core.networkvpn"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig { minSdk = 29 }
 }
 

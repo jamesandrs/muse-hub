@@ -13,7 +13,7 @@ ksp {
 
 android {
     namespace = "com.bidunnn.musehub.core.database"
-    compileSdk = 36
+    compileSdk = 37
     defaultConfig { minSdk = 29 }
 }
 
