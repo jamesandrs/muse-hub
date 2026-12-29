@@ -3,6 +3,10 @@ package com.bidunnn.musehub.core.backup
 import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewFeature
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 import com.bidunnn.musehub.core.common.AppError
 import com.bidunnn.musehub.core.common.AppResult
 import com.bidunnn.musehub.core.database.AccountEntity
@@ -110,6 +114,9 @@ class BackupService @Inject constructor(
             }
             payload.secrets.forEach { (ref, value) -> secretVault.put(ref, value) }
         }
+        if (decoded.includeCookies && payload.cookiesByProfileKey.isNotEmpty()) {
+            restoreCookiesOnMain(payload.cookiesByProfileKey)
+        }
         AppResult.Success(RestoreSummary(plan.accountsToUpsert.size, plan.rulesToUpsert.size, plan.droppedBlockedRules, decoded.scope))
     }
 
@@ -127,7 +134,7 @@ class BackupService @Inject constructor(
             val v = (secretVault.get(ref) as? AppResult.Success)?.value
             if (v != null) secrets[ref] = v
         }
-        // Note: cookies export stays empty map unless explicitly opted in & provided
+        val cookies = if (includeCookies) collectCookiesOnMain(accounts.map { it.profileKey }) else emptyMap()
         return BackupPayload(
             schemaVersion = 1,
             exportedAtMs = System.currentTimeMillis(),
@@ -138,8 +145,36 @@ class BackupService @Inject constructor(
             skillsPrompts = skills,
             tasks = tasks,
             secrets = secrets,
-            cookiesByProfileKey = if (includeCookies) emptyMap() else emptyMap(),
+            cookiesByProfileKey = cookies,
         )
+    }
+
+    private suspend fun collectCookiesOnMain(profileKeys: List<String>): Map<String, String> = withContext(Dispatchers.Main) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return@withContext emptyMap()
+        val store = ProfileStore.getInstance()
+        val out = linkedMapOf<String, String>()
+        for (key in profileKeys) {
+            val raw = store.getProfile(key)?.cookieManager?.getCookie("https://muse.ai")
+            if (!raw.isNullOrBlank()) out[key] = raw
+        }
+        out
+    }
+
+    private suspend fun restoreCookiesOnMain(cookiesByKey: Map<String, String>) = withContext(Dispatchers.Main) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return@withContext
+        val store = ProfileStore.getInstance()
+        for ((key, header) in cookiesByKey) {
+            val cm = store.getOrCreateProfile(key).cookieManager
+            for (pair in header.split(";")) {
+                val trimmed = pair.trim()
+                if (trimmed.contains("=")) {
+                    suspendCancellableCoroutine { cont ->
+                        cm.setCookie("https://muse.ai", "$trimmed; Path=/; Secure") { cont.resume(Unit) }
+                    }
+                }
+            }
+            cm.flush()
+        }
     }
 
     private fun AccountEntity.toBackup() = BackupAccount(id, displayName, folderId, sortOrder, avatarStyle, profileKey, isolationMode, assignedSlotIndex, isPinnedKeepAlive, isSleeping, isWatched, autoApproveLevel, lastChatUrl, lastSnippet, regionPresetId, spoofConfigJson, tunnelConfigId, createdAtMs)

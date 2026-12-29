@@ -5,11 +5,6 @@ on:
     tags:
       - "v*.*.*"
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag (e.g. v0.1.0-alpha.1)"
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -20,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    name: Verify & Build Release APKs
+    name: Verify, Build & 16 KB Check Release APKs
     runs-on: ubuntu-26.04
     timeout-minutes: 40
 
@@ -34,17 +29,22 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Set up Android SDK 37.0
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-37.0 build-tools;37.0.0"
+
+      - name: Link android-37 alias if needed
+        run: |
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+          fi
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           cache-provider: basic
           validate-wrappers: true
-
-      - name: Ensure Android SDK 37.0 platform & build-tools
-        run: |
-          SDKM="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKM" --licenses > /dev/null || true
-          "$SDKM" "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -53,7 +53,6 @@ jobs:
         run: ./gradlew testDebugUnitTest lintDebug --stacktrace
 
       - name: Decode signing keystore (if configured)
-        id: signing
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -62,11 +61,9 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
             echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
             echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           else
-            echo "::warning::Signing secrets not fully configured; building unsigned release APKs."
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Signing secrets not configured; building unsigned release APKs."
           fi
 
       - name: Assemble Release APK(s)
@@ -77,20 +74,21 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --stacktrace
 
-      - name: Clean up decoded keystore
-        if: ${{ always() }}
-        run: rm -f "$RUNNER_TEMP/release.jks"
-
-      - name: Collect APKs and compute SHA-256 checksums
+      - name: Verify 16 KB page alignment & generate SHA-256 sums
         run: |
           mkdir -p dist
           find app/build/outputs/apk/release -maxdepth 2 -type f -name "*.apk" -exec cp {} dist/ \;
-          if [ -z "$(ls -A dist/*.apk 2>/dev/null)" ]; then
-            echo "::error::No release APKs found in app/build/outputs/apk/release"
-            exit 1
-          fi
+          test -n "$(ls -A dist/*.apk 2>/dev/null)"
+          ZIPALIGN="$ANDROID_HOME/build-tools/37.0.0/zipalign"
+          for apk in dist/*.apk; do
+            "$ZIPALIGN" -c -P 16 -v 4 "$apk" | tail -n 3
+          done
           (cd dist && sha256sum *.apk > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
+
+      - name: Clean up decoded keystore
+        if: ${{ always() }}
+        run: rm -f "$RUNNER_TEMP/release.jks"
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v7
@@ -107,16 +105,12 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: write
-
     steps:
-      - name: Download built release artifacts
-        uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8
         with:
           name: muse-hub-release-dist
           path: dist
-
-      - name: Create / update GitHub Release
-        uses: softprops/action-gh-release@v3
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           fail_on_unmatched_files: true

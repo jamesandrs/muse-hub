@@ -72,6 +72,8 @@ fun MoreRoute(
     var restoreMode by remember { mutableStateOf(RestoreMode.MERGE) }
     var includeCookies by remember { mutableStateOf(false) }
     var pendingOp by remember { mutableStateOf<Pair<BackupOp, Uri>?>(null) }
+    var showProfilePicker by remember { mutableStateOf(false) }
+    var exportAccountId by remember { mutableStateOf<String?>(null) }
 
     val exportAppLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) pendingOp = BackupOp.EXPORT_APP to uri
@@ -119,7 +121,7 @@ fun MoreRoute(
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))) {
                 MoreNavRow("Export all accounts (.mhbak)", "AES-256-GCM passphrase", onClick = { exportAppLauncher.launch("musehub_app.mhbak") })
                 HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
-                MoreNavRow("Export first profile", "Clone or migrate 1 account", onClick = { if (accounts.isNotEmpty()) exportProfLauncher.launch("musehub_profile.mhbak") })
+                MoreNavRow("Export single profile", "Pick 1 account to clone or migrate", onClick = { if (accounts.isNotEmpty()) showProfilePicker = true })
                 HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
                 MoreNavRow("Import .mhbak backup", "Mode: ${restoreMode.name.lowercase().replaceFirstChar(Char::uppercase)}", onClick = { importLauncher.launch(arrayOf("*/*")) })
                 HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
@@ -155,6 +157,33 @@ fun MoreRoute(
         }
     }
 
+
+    if (showProfilePicker) {
+        AlertDialog(
+            onDismissRequest = { showProfilePicker = false },
+            containerColor = colors.bgSurface,
+            title = { Text("Choose profile to export", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary) },
+            text = {
+                Column {
+                    accounts.forEach { acc ->
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                                exportAccountId = acc.id
+                                showProfilePicker = false
+                                val safe = acc.displayName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim(95.toChar()).ifBlank { "profile" }
+                                exportProfLauncher.launch("musehub_${safe}.mhbak")
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(acc.displayName, style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showProfilePicker = false }) { Text("Close", color = colors.textSecondary) } },
+        )
+    }
+
     pendingOp?.let { (op, uri) ->
         var passphrase by remember { mutableStateOf("") }
         AlertDialog(
@@ -180,7 +209,7 @@ fun MoreRoute(
                         val pw = passphrase; pendingOp = null
                         when (op) {
                             BackupOp.EXPORT_APP -> viewModel.exportBackup(uri, pw, BackupScope.APP, null, includeCookies)
-                            BackupOp.EXPORT_PROFILE -> viewModel.exportBackup(uri, pw, BackupScope.PROFILE, accounts.firstOrNull()?.id, includeCookies)
+                            BackupOp.EXPORT_PROFILE -> viewModel.exportBackup(uri, pw, BackupScope.PROFILE, exportAccountId ?: accounts.firstOrNull()?.id, includeCookies)
                             BackupOp.IMPORT -> viewModel.importBackup(uri, pw, restoreMode)
                         }
                     },
