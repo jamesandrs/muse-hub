@@ -1,0 +1,305 @@
+package com.bidunnn.musehub.core.webviewengine
+
+import android.app.ActivityManager
+import android.content.ComponentCallbacks2
+import android.content.Context
+import android.content.MutableContextWrapper
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.os.Parcel
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.annotation.UiThread
+import androidx.webkit.Profile
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.bidunnn.musehub.core.common.AppResult
+import com.bidunnn.musehub.core.database.AccountEntity
+import com.bidunnn.musehub.core.database.AuthState
+import com.bidunnn.musehub.core.database.DownloadRecordEntity
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.io.FileOutputStream
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+@Singleton
+class WebViewPool @Inject constructor(
+    @ApplicationContext private val appContext: Context,
+    private val downloadWriter: SafDownloadWriter,
+) {
+    private data class Entry(
+        val accountId: String,
+        val profileKey: String,
+        val wrapper: MutableContextWrapper,
+        val webView: WebView,
+        var state: WarmSlotState,
+        var activeDownloads: Int = 0,
+    )
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val entries = linkedMapOf<String, Entry>()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val stateDir: File get() = File(appContext.noBackupFilesDir, "webstate").also { it.mkdirs() }
+
+    private val _warmAccountIds = MutableStateFlow<Set<String>>(emptySet())
+    val warmAccountIds: StateFlow<Set<String>> = _warmAccountIds.asStateFlow()
+
+    var onUrlChanged: ((accountId: String, url: String) -> Unit)? = null
+    var onAuthState: ((accountId: String, state: AuthState) -> Unit)? = null
+    var onExternalUrl: ((accountId: String, target: LinkTarget, url: String) -> Unit)? = null
+    var onGoogleSsoBlocked: ((accountId: String, url: String) -> Unit)? = null
+    var onDownloadComplete: ((accountId: String, record: DownloadRecordEntity) -> Unit)? = null
+    var onDownloadError: ((accountId: String, message: String) -> Unit)? = null
+    var onFileChooser: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean)? = null
+
+    @UiThread
+    fun acquire(
+        account: AccountEntity,
+        hostContext: Context,
+        canvasColorInt: Int,
+        isDark: Boolean,
+    ): WebView? {
+        if (!IsolationModeGuard.canOpenInSharedPool(account.isolationMode)) return null
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return null
+        val now = System.currentTimeMillis()
+        entries[account.id]?.let { existing ->
+            existing.wrapper.baseContext = hostContext
+            existing.webView.setBackgroundColor(canvasColorInt)
+            existing.state = existing.state.copy(isVisible = true, lastUsedEpochMs = now, isPinnedKeepAlive = account.isPinnedKeepAlive)
+            return existing.webView
+        }
+        val wrapper = MutableContextWrapper(hostContext)
+        val webView = WebView(wrapper).apply {
+            setBackgroundColor(canvasColorInt)
+            configureDefaults(this, isDark)
+        }
+        val profile = ProfileStore.getInstance().getOrCreateProfile(account.profileKey)
+        WebViewCompat.setProfile(webView, profile.name)
+
+        // Register WebMessageListener + document-start script strictly BEFORE first loadUrl/restoreState
+        BlobDownloadBridge.attachBeforeFirstLoad(
+            webView = webView,
+            accountId = account.id,
+            writer = downloadWriter,
+            scope = ioScope,
+            onCompleted = { rec -> mainHandler.post { onDownloadComplete?.invoke(account.id, rec) } },
+            onFailed = { msg -> mainHandler.post { onDownloadError?.invoke(account.id, msg) } },
+            onActiveCountChanged = { count -> updateDownloadCount(account.id, count) },
+        )
+
+        webView.webViewClient = buildClient(account.id, profile)
+        webView.webChromeClient = buildChromeClient(account.id, profile, webView)
+        webView.setDownloadListener { url, ua, cd, mime, _ ->
+            if (url.startsWith("https://")) {
+                updateDownloadCount(account.id, (entries[account.id]?.activeDownloads ?: 0) + 1)
+                val cookies = profile.cookieManager.getCookie(url)
+                ioScope.launch {
+                    val res = downloadWriter.downloadHttps(account.id, url, ua, cookies, cd, mime)
+                    mainHandler.post {
+                        when (res) {
+                            is AppResult.Success -> onDownloadComplete?.invoke(account.id, res.value)
+                            is AppResult.Failure -> onDownloadError?.invoke(account.id, res.error.message)
+                        }
+                        updateDownloadCount(account.id, ((entries[account.id]?.activeDownloads ?: 1) - 1).coerceAtLeast(0))
+                    }
+                }
+            }
+        }
+
+        val restored = restoreSnapshot(account.id, webView)
+        if (!restored) webView.loadUrl(account.lastChatUrl.ifBlank { "https://muse.ai" })
+
+        entries[account.id] = Entry(
+            accountId = account.id,
+            profileKey = account.profileKey,
+            wrapper = wrapper,
+            webView = webView,
+            state = WarmSlotState(account.id, now, isVisible = true, isPinnedKeepAlive = account.isPinnedKeepAlive),
+        )
+        trimIfNeeded()
+        publishWarmIds()
+        return webView
+    }
+
+    @UiThread
+    fun park(accountId: String) {
+        val entry = entries[accountId] ?: return
+        entry.state = entry.state.copy(isVisible = false, lastUsedEpochMs = System.currentTimeMillis())
+        entry.wrapper.baseContext = appContext
+        saveSnapshot(accountId, entry.webView)
+        flushCookies(entry.webView)
+    }
+
+    @UiThread
+    fun sleep(accountId: String) {
+        val entry = entries.remove(accountId) ?: return
+        saveSnapshot(accountId, entry.webView)
+        flushCookies(entry.webView)
+        entry.webView.destroy()
+        publishWarmIds()
+    }
+
+    @UiThread
+    fun onTrimMemory(level: Int) {
+        @Suppress("DEPRECATION")
+        val cap = when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> 1
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> PoolBudget.LOW.maxWarm
+            else -> computeBudget().maxWarm
+        }
+        trimIfNeeded(cap)
+    }
+
+    @UiThread
+    fun trimIfNeeded(overrideMaxWarm: Int? = null) {
+        val maxWarm = overrideMaxWarm ?: computeBudget().maxWarm
+        val evict = WebViewPoolPolicy.pickEvictions(entries.values.map { it.state }, maxWarm, System.currentTimeMillis())
+        evict.forEach(::sleep)
+    }
+
+    private fun buildClient(accountId: String, profile: Profile): WebViewClient = object : WebViewClient() {
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel()
+        }
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url.toString()
+            return when (val target = PopupPolicy.classify(url)) {
+                LinkTarget.INTERNAL -> false
+                LinkTarget.GOOGLE_SSO -> { onExternalUrl?.invoke(accountId, target, url); true }
+                LinkTarget.EXTERNAL -> { onExternalUrl?.invoke(accountId, target, url); true }
+            }
+        }
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (request.isForMainFrame && GoogleSsoDetector.isDisallowedUserAgentError(error.description?.toString())) {
+                onGoogleSsoBlocked?.invoke(accountId, request.url.toString())
+            }
+        }
+        override fun onPageFinished(view: WebView, url: String) {
+            profile.cookieManager.flush()
+            if (url.startsWith("https://muse.ai")) onUrlChanged?.invoke(accountId, url)
+            val cookies = profile.cookieManager.getCookie("https://muse.ai")
+            onAuthState?.invoke(accountId, CookieAuthProbe.evaluateCookieHeader(cookies))
+        }
+    }
+
+    private fun buildChromeClient(accountId: String, profile: Profile, parent: WebView): WebChromeClient = object : WebChromeClient() {
+        override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean =
+            onFileChooser?.invoke(callback, params) ?: false
+        override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+            val temp = WebView(view.context).apply {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    WebViewCompat.setProfile(this, profile.name)
+                }
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(popup: WebView, req: WebResourceRequest): Boolean {
+                        val targetUrl = req.url.toString()
+                        when (val target = PopupPolicy.classify(targetUrl)) {
+                            LinkTarget.INTERNAL -> parent.loadUrl(targetUrl)
+                            LinkTarget.GOOGLE_SSO, LinkTarget.EXTERNAL -> onExternalUrl?.invoke(accountId, target, targetUrl)
+                        }
+                        popup.destroy()
+                        return true
+                    }
+                }
+            }
+            (resultMsg.obj as? WebView.WebViewTransport)?.webView = temp
+            resultMsg.sendToTarget()
+            return true
+        }
+    }
+
+    private fun updateDownloadCount(accountId: String, count: Int) {
+        mainHandler.post {
+            entries[accountId]?.let { e ->
+                e.activeDownloads = count
+                e.state = e.state.copy(isDownloading = count > 0)
+            }
+        }
+    }
+
+    private fun publishWarmIds() { _warmAccountIds.value = entries.keys.toSet() }
+
+    private fun computeBudget(): PoolBudget {
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo().also(am::getMemoryInfo)
+        return WebViewPoolPolicy.recommendedBudget(info.totalMem)
+    }
+
+    private fun flushCookies(webView: WebView) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            WebViewCompat.getProfile(webView).cookieManager.flush()
+        }
+    }
+
+    private fun configureDefaults(webView: WebView, isDark: Boolean) {
+        val s = webView.settings
+        s.javaScriptEnabled = true
+        s.domStorageEnabled = true
+        s.allowFileAccess = false
+        s.allowContentAccess = true
+        s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        s.setSupportMultipleWindows(true)
+        s.mediaPlaybackRequiresUserGesture = false
+        s.userAgentString = s.userAgentString.replace("; wv", "")
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, isDark)
+        }
+    }
+
+    private fun saveSnapshot(accountId: String, webView: WebView) {
+        val bundle = Bundle()
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.SAVE_STATE)) {
+            WebViewCompat.saveState(webView, bundle, MAX_SNAPSHOT_BYTES, false)
+        } else {
+            webView.saveState(bundle)
+        }
+        if (bundle.isEmpty) return
+        val parcel = Parcel.obtain()
+        val tmp = File(stateDir, "$accountId.tmp")
+        val target = File(stateDir, "$accountId.bin")
+        runCatching {
+            parcel.writeBundle(bundle)
+            val bytes = parcel.marshall()
+            if (bytes.size <= MAX_SNAPSHOT_BYTES) {
+                FileOutputStream(tmp).use { it.write(bytes); it.fd.sync() }
+                if (!tmp.renameTo(target)) { target.delete(); tmp.renameTo(target) }
+            }
+        }.onFailure { tmp.delete() }
+        parcel.recycle()
+    }
+
+    private fun restoreSnapshot(accountId: String, webView: WebView): Boolean {
+        val file = File(stateDir, "$accountId.bin")
+        if (!file.exists()) return false
+        val parcel = Parcel.obtain()
+        return try {
+            val bytes = file.readBytes()
+            parcel.unmarshall(bytes, 0, bytes.size)
+            parcel.setDataPosition(0)
+            val bundle = parcel.readBundle(appContext.classLoader) ?: return false
+            webView.restoreState(bundle) != null
+        } catch (_: Exception) { false } finally { parcel.recycle() }
+    }
+
+    private companion object { const val MAX_SNAPSHOT_BYTES = 512 * 1024 }
+}
