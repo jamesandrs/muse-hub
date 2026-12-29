@@ -1,0 +1,60 @@
+name: Build usque Native (WARP MASQUE)
+
+on:
+  workflow_dispatch:
+    inputs:
+      usque_ref:
+        description: "Diniboy1123/usque tag to build"
+        required: false
+        default: "v4.2.1"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-usque:
+    name: Cross-compile 16 KB aligned libusque.so
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout usque upstream (MIT)
+        uses: actions/checkout@v7
+        with:
+          repository: Diniboy1123/usque
+          ref: ${{ inputs.usque_ref }}
+          path: usque-src
+
+      - name: Set up Go 1.27.4
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.27.4"
+          cache: false
+
+      - name: Set up Android NDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "ndk;28.2.13676358"
+
+      - name: Cross-compile Android ABIs as libusque.so (16 KB aligned)
+        env:
+          NDK_BIN: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin
+          CGO_ENABLED: "1"
+        run: |
+          set -euo pipefail
+          cd usque-src
+          mkdir -p ../dist/jniLibs/arm64-v8a ../dist/jniLibs/armeabi-v7a ../dist/jniLibs/x86_64
+          LDFLAGS="-s -w -extldflags=-Wl,-z,max-page-size=16384"
+          GOOS=android GOARCH=arm64 CC="$NDK_BIN/aarch64-linux-android29-clang" go build -trimpath -ldflags="$LDFLAGS" -o ../dist/jniLibs/arm64-v8a/libusque.so .
+          GOOS=android GOARCH=arm GOARM=7 CC="$NDK_BIN/armv7a-linux-androideabi29-clang" go build -trimpath -ldflags="$LDFLAGS" -o ../dist/jniLibs/armeabi-v7a/libusque.so .
+          GOOS=android GOARCH=amd64 CC="$NDK_BIN/x86_64-linux-android29-clang" go build -trimpath -ldflags="$LDFLAGS" -o ../dist/jniLibs/x86_64/libusque.so .
+          cd ../dist && find jniLibs -type f -exec sha256sum {} + > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload libusque.so artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: usque-android-jnilibs
+          retention-days: 30
+          path: dist/*
