@@ -1,9 +1,13 @@
 package com.bidunnn.musehub
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -24,7 +28,23 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeMode by prefs.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
             val flagSecure by prefs.flagSecureEnabled.collectAsStateWithLifecycle(initialValue = false)
-            PrivacyWindowHelper.setSecureFlag(this, flagSecure)
+            val systemDark = isSystemInDarkTheme()
+            val effectiveDark = when (themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK, ThemeMode.OLED -> true
+            }
+            LaunchedEffect(effectiveDark) {
+                val barStyle = if (effectiveDark) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+            }
+            LaunchedEffect(flagSecure) {
+                PrivacyWindowHelper.setSecureFlag(this@MainActivity, flagSecure)
+            }
             MuseHubTheme(themeMode = themeMode) {
                 MuseHubAppShell(
                     themeMode = themeMode,
