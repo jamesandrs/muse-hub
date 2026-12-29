@@ -1,0 +1,20 @@
+# Ignore Gradle project-specific cache directory
+.gradle
+
+# Ignore Gradle build output directory
+build
+
+# Ignore Kotlin plugin data
+.kotlin
+
+# Android local files & secrets
+local.properties
+*.jks
+*.keystore
+*.mhbak
+*.hprof
+.env
+.env.*
+captures/
+.externalNativeBuild/
+.cxx/
