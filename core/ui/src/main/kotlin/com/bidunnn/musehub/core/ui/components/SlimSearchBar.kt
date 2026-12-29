@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
@@ -37,14 +38,14 @@ fun SlimSearchBar(
 
     val state = rememberTextFieldState(initialText = query)
 
-    // Sync external query -> TextFieldState (e.g. when parent resets search).
-    // Uses state.edit { ... } for compatibility with Compose Foundation < 1.7.0,
-    // where setTextAndPlaceCursorAtEnd() is not available.
+    // Sync external query -> TextFieldState.
+    // Sets the cursor to the end via `selection = TextRange(...)` instead of
+    // placeCursorAtEnd(), which is not available in all Compose Foundation versions.
     LaunchedEffect(query) {
         if (state.text.toString() != query) {
             state.edit {
                 replace(0, length, query)
-                placeCursorAtEnd()
+                selection = TextRange(query.length)
             }
         }
     }
