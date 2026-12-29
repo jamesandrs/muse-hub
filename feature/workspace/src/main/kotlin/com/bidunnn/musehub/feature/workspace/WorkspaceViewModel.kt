@@ -12,6 +12,8 @@ import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.database.AutoApproveLevel
 import com.bidunnn.musehub.core.database.DownloadRecordEntity
 import com.bidunnn.musehub.core.database.DownloadStatsDao
+import com.bidunnn.musehub.core.database.SkillPromptEntity
+import com.bidunnn.musehub.core.database.VaultDao
 import com.bidunnn.musehub.core.webviewengine.LinkTarget
 import com.bidunnn.musehub.core.networkvpn.TunnelManager
 import com.bidunnn.musehub.core.networkvpn.TunnelState
@@ -32,10 +34,14 @@ data class ExternalLinkPrompt(val url: String, val isGoogleSso: Boolean)
 class WorkspaceViewModel @Inject constructor(
     private val accountDao: AccountDao,
     downloadStatsDao: DownloadStatsDao,
+    vaultDao: VaultDao,
     private val webViewPool: WebViewPool,
     private val tunnelManager: TunnelManager,
 ) : ViewModel() {
     val accounts: StateFlow<List<AccountEntity>> = accountDao.observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val quickPrompts: StateFlow<List<SkillPromptEntity>> = vaultDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val downloads: StateFlow<List<DownloadRecordEntity>> = downloadStatsDao.observeDownloads()

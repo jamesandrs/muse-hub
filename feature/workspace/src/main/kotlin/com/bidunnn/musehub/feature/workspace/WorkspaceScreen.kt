@@ -1,6 +1,9 @@
 package com.bidunnn.musehub.feature.workspace
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
@@ -87,6 +90,7 @@ fun WorkspaceRoute(
     val context = LocalContext.current
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+    val quickPrompts by viewModel.quickPrompts.collectAsStateWithLifecycle()
     val warmIds by viewModel.warmIds.collectAsStateWithLifecycle()
     val tunnelStates by viewModel.tunnelStates.collectAsStateWithLifecycle()
     val tunnelState = tunnelStates[accountId]
@@ -193,6 +197,18 @@ fun WorkspaceRoute(
             }
         }
         HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+        if (quickPrompts.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().background(colors.bgSurface).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                quickPrompts.take(8).forEach { sp ->
+                    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(colors.bgWell).clickable {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("prompt", sp.body))
+                    }.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Text(sp.slashCommand ?: sp.title, style = MuseHubTextStyles.MonoData, color = colors.textSecondary, maxLines = 1)
+                    }
+                }
+            }
+        }
 
         notice?.let { n ->
             Row(
