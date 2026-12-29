@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg" />
+    <img alt="Muse Hub" src="assets/banner-light.svg" width="100%" />
+  </picture>
+</p>
+
 # Muse Hub
 
 Native Android (Kotlin + Jetpack Compose) multi-account hub for Meta Muse (`https://muse.ai`), built with strict profile isolation, coherent region/device spoofing, smart auto-approve, zero-reload chat resume, encrypted backups, and a built-in per-profile Cloudflare WARP / proxy engine.

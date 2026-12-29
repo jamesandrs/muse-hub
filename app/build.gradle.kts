@@ -19,6 +19,7 @@ android {
         versionCode = 1
         versionName = "0.1.0-alpha.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
@@ -52,15 +53,6 @@ android {
                 "proguard-rules.pro",
             )
             if (hasSigning) signingConfig = signingConfigs.getByName("release")
-        }
-    }
-
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
-            isUniversalApk = true
         }
     }
 
