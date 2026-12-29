@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <application
         android:name=".MuseHubApplication"
@@ -33,5 +35,17 @@
         <service android:name="com.bidunnn.musehub.core.webviewengine.Slot6Service" android:exported="false" android:process=":slot6" />
         <service android:name="com.bidunnn.musehub.core.webviewengine.Slot7Service" android:exported="false" android:process=":slot7" />
         <service android:name="com.bidunnn.musehub.core.webviewengine.Slot8Service" android:exported="false" android:process=":slot8" />
+        <receiver
+            android:name=".ApprovalActionReceiver"
+            android:exported="false" />
+
+        <service
+            android:name=".MuseHubWatchService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-enabled background watch for pending Muse account approval cards and tunnel continuity" />
+        </service>
     </application>
 </manifest>

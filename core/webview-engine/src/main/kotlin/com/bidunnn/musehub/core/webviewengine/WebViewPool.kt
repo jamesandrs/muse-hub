@@ -26,6 +26,9 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.bidunnn.musehub.core.automation.ApprovalBridge
+import com.bidunnn.musehub.core.automation.ApprovalRequest
+import com.bidunnn.musehub.core.automation.ButtonOption
 import com.bidunnn.musehub.core.common.AppResult
 import com.bidunnn.musehub.core.common.SupportedRegionRegistry
 import com.bidunnn.musehub.core.database.AccountEntity
@@ -78,6 +81,8 @@ class WebViewPool @Inject constructor(
     var onDownloadError: ((accountId: String, message: String) -> Unit)? = null
     var onFileChooser: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean)? = null
     var shouldBlockEgress: ((accountId: String) -> Boolean)? = null
+    var onApprovalCard: ((ApprovalRequest) -> Unit)? = null
+    var onApprovalBanner: ((accountId: String, label: String) -> Unit)? = null
 
     @UiThread
     fun acquire(
@@ -111,6 +116,13 @@ class WebViewPool @Inject constructor(
                 WebViewCompat.addDocumentStartJavaScript(webView, spoofJs, setOf("https://muse.ai", "https://*.muse.ai"))
             }
         }
+        ApprovalBridge.attachBeforeFirstLoad(
+            webView = webView,
+            accountId = account.id,
+            isWatched = account.isWatched,
+            onCardDetected = { req -> mainHandler.post { onApprovalCard?.invoke(req) } },
+            onBannerDetected = { id, label -> mainHandler.post { onApprovalBanner?.invoke(id, label) } },
+        )
         // Register WebMessageListener + document-start script strictly BEFORE first loadUrl/restoreState
         BlobDownloadBridge.attachBeforeFirstLoad(
             webView = webView,
@@ -163,6 +175,20 @@ class WebViewPool @Inject constructor(
         entry.wrapper.baseContext = appContext
         saveSnapshot(accountId, entry.webView)
         flushCookies(entry.webView)
+    }
+
+    @UiThread
+    fun executeApprovalDecision(accountId: String, approvalId: String, button: ButtonOption) {
+        val entry = entries[accountId] ?: return
+        mainHandler.post { ApprovalBridge.executeDecision(entry.webView, approvalId, button) }
+    }
+
+    @UiThread
+    fun expandApprovalBanner(accountId: String, label: String) {
+        val entry = entries[accountId] ?: return
+        val safe = if (label == "Approvals") "Approvals" else "Review"
+        val js = """(function(){var bs=document.querySelectorAll("button,[role=button]");for(var i=0;i<bs.length;i++){if((bs[i].innerText||"").trim()==="$safe"){bs[i].click();return true;}}return false;})();"""
+        mainHandler.post { entry.webView.evaluateJavascript(js, null) }
     }
 
     @UiThread
