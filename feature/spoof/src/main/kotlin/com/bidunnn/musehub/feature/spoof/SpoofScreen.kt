@@ -53,6 +53,7 @@ fun SpoofRoute(
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val account = accounts.firstOrNull { it.id == accountId }
     var copied by remember { mutableStateOf(false) }
+    val leakCheck by viewModel.leakCheck.collectAsStateWithLifecycle()
 
     if (account == null) {
         Box(Modifier.fillMaxSize().background(colors.bgCanvas).padding(16.dp), contentAlignment = Alignment.Center) {
@@ -136,6 +137,27 @@ fun SpoofRoute(
                     Text(viewModel.tzPrompt(region), style = MuseHubTextStyles.MonoData, color = colors.textTertiary, maxLines = 1)
                 }
                 Text(if (copied) "Copied" else "Copy", style = MuseHubTextStyles.Control, color = colors.statusOk)
+            }
+        }
+        item {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Live leak check", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary, modifier = Modifier.weight(1f))
+                    Text(
+                        text = if (leakCheck.testing) "Testing..." else "Run check",
+                        style = MuseHubTextStyles.Control,
+                        color = colors.statusOk,
+                        modifier = Modifier.clickable(enabled = !leakCheck.testing) { viewModel.runLeakCheck(account.id) }.padding(6.dp),
+                    )
+                }
+                leakCheck.trace?.let { tr ->
+                    val match = tr.countryCode == region.countryCode
+                    Text("Detected: ${tr.countryCode} (${tr.colo}) · ${leakCheck.rttMs ?: 0} ms · WARP=${if (tr.warpOn) "on" else "off"}", style = MuseHubTextStyles.MonoData, color = if (match) colors.statusOk else colors.statusDanger)
+                    Text("Expected: ${region.countryCode} · TZ ${region.ianaTimezone} · WebRTC ${if (cfg.webRtcRelayOnly) "relay-only" else "default"}", style = MuseHubTextStyles.Meta, color = colors.textSecondary)
+                }
+                leakCheck.error?.let { err ->
+                    Text(err, style = MuseHubTextStyles.Meta, color = colors.statusDanger)
+                }
             }
         }
         item {

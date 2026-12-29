@@ -229,9 +229,12 @@ fun WorkspaceRoute(
                 onOpenNetwork = onOpenNetwork,
                 onSleepProfile = { viewModel.sleep(accountId); onBackHome() },
             )
-            accountId == "split" -> WorkspaceMessageCard(
-                title = "Split 1x2 monitor",
-                body = "Concurrent isolated slots (:slot1..:slotN) activate in Milestone 3 alongside per-slot loopback proxies.",
+            accountId == "split" -> SplitMonitorContent(
+                accounts = accounts,
+                tunnelStates = tunnelStates,
+                viewModel = viewModel,
+                onMaximize = onSwitchAccount,
+                onOpenNetwork = onOpenNetwork,
             )
             account == null -> WorkspaceMessageCard(
                 title = "Account not found",
