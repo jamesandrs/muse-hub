@@ -1,8 +1,10 @@
 package com.bidunnn.musehub.feature.hub
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +24,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bidunnn.musehub.core.database.AccountEntity
+import com.bidunnn.musehub.core.database.AuthState
 import com.bidunnn.musehub.core.database.IsolationMode
 import com.bidunnn.musehub.core.ui.components.MusePinIcon
 import com.bidunnn.musehub.core.ui.components.MusePlusIcon
@@ -54,6 +59,7 @@ private val AvatarPalette = listOf(
     Color(0xFF534868), Color(0xFF4F5D6B), Color(0xFF6B5B3E),
 )
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HubRoute(
     onOpenAccount: (String) -> Unit,
@@ -63,6 +69,8 @@ fun HubRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = MuseHubTheme.colors
+    var menuAccount by remember { mutableStateOf<AccountEntity?>(null) }
+    var confirmDelete by remember { mutableStateOf<AccountEntity?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(colors.bgCanvas),
@@ -73,42 +81,43 @@ fun HubRoute(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Muse Hub", style = MuseHubTextStyles.ScreenTitle, color = colors.textPrimary)
                 Spacer(Modifier.weight(1f))
-                RouteStatusPill(label = "No tunnel", isVerified = false, onClick = onOpenNetwork)
-                Spacer(Modifier.width(8.dp))
+                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                    RouteStatusPill(label = "No tunnel", isVerified = false, onClick = onOpenNetwork)
+                }
                 Box(
-                    modifier = Modifier.size(36.dp).clip(CircleShape).background(colors.ctaContainer).clickable(onClick = viewModel::openAddDialog),
+                    modifier = Modifier.size(48.dp).clickable(onClick = viewModel::openAddDialog),
                     contentAlignment = Alignment.Center,
                 ) {
-                    MusePlusIcon(tint = colors.ctaOnContainer, size = 16.dp)
+                    Box(Modifier.size(36.dp).clip(CircleShape).background(colors.ctaContainer), contentAlignment = Alignment.Center) {
+                        MusePlusIcon(tint = colors.ctaOnContainer, size = 16.dp)
+                    }
                 }
             }
         }
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 SlimSearchBar(
                     query = state.query,
                     onQueryChange = viewModel::onQueryChange,
                     placeholder = "Search chats, accounts, /skills",
                     modifier = Modifier.weight(1f),
                 )
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(colors.bgSurface)
-                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(11.dp))
-                        .clickable(onClick = onOpenSplit),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    MuseSplitIcon(tint = colors.textSecondary, size = 16.dp)
+                Box(Modifier.size(48.dp).clickable(onClick = onOpenSplit), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(colors.bgSurface)
+                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(11.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MuseSplitIcon(tint = colors.textSecondary, size = 16.dp)
+                    }
                 }
             }
         }
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 FilterChipPill("All", state.filter == HubFilter.All) { viewModel.onFilterChange(HubFilter.All) }
                 state.folders.forEach { folder ->
                     FilterChipPill(folder.name, state.filter == HubFilter.Folder(folder.id)) {
@@ -126,18 +135,51 @@ fun HubRoute(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(colors.bgSurface)
-                        .border(1.dp, colors.borderStrong, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(msg, style = MuseHubTextStyles.Meta, color = colors.textPrimary, modifier = Modifier.weight(1f))
+                    Text(msg, style = MuseHubTextStyles.Meta, color = colors.textSecondary, modifier = Modifier.weight(1f))
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Dismiss",
-                        style = MuseHubTextStyles.Control,
-                        color = colors.textSecondary,
-                        modifier = Modifier.clickable(onClick = viewModel::clearNotice).padding(horizontal = 6.dp, vertical = 4.dp),
-                    )
+                    Text("Dismiss", style = MuseHubTextStyles.Control, color = colors.textPrimary, modifier = Modifier.clickable(onClick = viewModel::clearNotice).padding(horizontal = 6.dp, vertical = 6.dp))
+                }
+            }
+        }
+        if (state.warmAccounts.isNotEmpty()) {
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Warm in RAM", style = MuseHubTextStyles.SectionHeader, color = colors.textPrimary)
+                    Spacer(Modifier.weight(1f))
+                    Text("${state.warmAccounts.size} warm · No reload", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    state.warmAccounts.forEach { acc ->
+                        Column(
+                            modifier = Modifier
+                                .width(164.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(colors.bgSurface)
+                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp))
+                                .clickable { onOpenAccount(acc.id) }
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                QuotaRingAvatar(acc.displayName, acc.quotaWeeklyPercent, false, AvatarPalette[Math.floorMod(acc.sortOrder, AvatarPalette.size)], size = 28.dp)
+                                Text(acc.displayName, style = MuseHubTextStyles.Control, color = colors.textPrimary, maxLines = 1, modifier = Modifier.weight(1f))
+                            }
+                            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(colors.bgWell).padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                Text(acc.lastSnippet.ifBlank { acc.lastChatUrl.removePrefix("https://") }, style = MuseHubTextStyles.Meta, color = colors.textSecondary, maxLines = 2)
+                            }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (acc.lastAuthState == AuthState.LOGGED_IN) "Live" else "Open", style = MuseHubTextStyles.Meta, color = colors.statusOk)
+                                Spacer(Modifier.weight(1f))
+                                Text("Resume", style = MuseHubTextStyles.Control, color = colors.textPrimary)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -153,35 +195,28 @@ fun HubRoute(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = if (state.allAccounts.isEmpty()) "No accounts yet" else "No matching accounts",
-                        style = MuseHubTextStyles.RowTitle,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        text = "Add an isolated Muse profile to start. WebView engine wires up in Milestone 2.",
-                        style = MuseHubTextStyles.Body,
-                        color = colors.textSecondary,
-                    )
+                    Text(if (state.allAccounts.isEmpty()) "No accounts yet" else "No matching accounts", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+                    Text("Add an isolated Muse profile to open and resume chats without reloading.", style = MuseHubTextStyles.Body, color = colors.textSecondary)
                     if (state.allAccounts.isEmpty()) {
                         Spacer(Modifier.height(4.dp))
                         Box(
-                            modifier = Modifier
-                                .height(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.ctaContainer)
-                                .clickable(onClick = viewModel::openAddDialog)
-                                .padding(horizontal = 18.dp),
+                            modifier = Modifier.heightIn(min = 48.dp).clickable(onClick = viewModel::openAddDialog),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text("Add account", style = MuseHubTextStyles.Control, color = colors.ctaOnContainer)
+                            Box(Modifier.height(38.dp).clip(RoundedCornerShape(10.dp)).background(colors.ctaContainer).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+                                Text("Add account", style = MuseHubTextStyles.Control, color = colors.ctaOnContainer)
+                            }
                         }
                     }
                 }
             }
         } else {
             item {
-                Text("Accounts", style = MuseHubTextStyles.SectionHeader, color = colors.textPrimary)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Accounts", style = MuseHubTextStyles.SectionHeader, color = colors.textPrimary)
+                    Spacer(Modifier.weight(1f))
+                    Text("Hold row for options", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+                }
             }
             item {
                 Column(
@@ -192,13 +227,12 @@ fun HubRoute(
                         .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp)),
                 ) {
                     state.visibleAccounts.forEachIndexed { idx, acc ->
-                        if (idx > 0) {
-                            HorizontalDivider(modifier = Modifier.padding(start = 68.dp), color = colors.borderSubtle, thickness = 1.dp)
-                        }
+                        if (idx > 0) HorizontalDivider(modifier = Modifier.padding(start = 68.dp), color = colors.borderSubtle, thickness = 1.dp)
                         AccountRow(
                             account = acc,
                             tint = AvatarPalette[Math.floorMod(acc.sortOrder, AvatarPalette.size)],
                             onOpen = { onOpenAccount(acc.id) },
+                            onLongPress = { menuAccount = acc },
                             onToggleSleep = { viewModel.toggleSleep(acc) },
                         )
                     }
@@ -214,78 +248,92 @@ fun HubRoute(
             onCreate = viewModel::createAccount,
         )
     }
+
+    menuAccount?.let { target ->
+        ModalBottomSheet(onDismissRequest = { menuAccount = null }, containerColor = colors.bgSurface) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(target.displayName, style = MuseHubTextStyles.SubTitle, color = colors.textPrimary, modifier = Modifier.padding(bottom = 8.dp))
+                SheetRow("Resume latest chat") { menuAccount = null; onOpenAccount(target.id) }
+                SheetRow(if (target.isPinnedKeepAlive) "Unpin Keep-Alive" else "Pin Keep-Alive (max 4)") { menuAccount = null; viewModel.togglePin(target) }
+                SheetRow(if (target.isSleeping) "Wake account" else "Sleep & keep login") { menuAccount = null; viewModel.toggleSleep(target) }
+                SheetRow("Delete profile", isDanger = true) { menuAccount = null; confirmDelete = target }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    confirmDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            containerColor = colors.bgSurface,
+            title = { Text("Delete ${target.displayName}?", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary) },
+            text = { Text("Removes account from Hub now and purges its Chromium profile on next cold start (two-phase safe delete).", style = MuseHubTextStyles.Body, color = colors.textSecondary) },
+            confirmButton = { TextButton(onClick = { confirmDelete = null; viewModel.requestDelete(target) }) { Text("Delete", color = colors.statusDanger) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel", color = colors.textSecondary) } },
+        )
+    }
+}
+
+@Composable
+private fun SheetRow(label: String, isDanger: Boolean = false, onClick: () -> Unit) {
+    val colors = MuseHubTheme.colors
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MuseHubTextStyles.RowTitle, color = if (isDanger) colors.statusDanger else colors.textPrimary)
+    }
 }
 
 @Composable
 private fun FilterChipPill(label: String, selected: Boolean, onClick: () -> Unit) {
     val colors = MuseHubTheme.colors
     val shape = RoundedCornerShape(999.dp)
-    Box(
-        modifier = Modifier
-            .height(28.dp)
-            .clip(shape)
-            .background(if (selected) colors.ctaContainer else colors.bgSurface)
-            .then(if (selected) Modifier else Modifier.border(1.dp, colors.borderSubtle, shape))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, style = MuseHubTextStyles.Control, color = if (selected) colors.ctaOnContainer else colors.textSecondary, maxLines = 1)
+    Box(Modifier.heightIn(min = 48.dp).clickable(onClick = onClick).padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .height(28.dp)
+                .clip(shape)
+                .background(if (selected) colors.ctaContainer else colors.bgSurface)
+                .then(if (selected) Modifier else Modifier.border(1.dp, colors.borderSubtle, shape))
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, style = MuseHubTextStyles.Control, color = if (selected) colors.ctaOnContainer else colors.textSecondary, maxLines = 1)
+        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AccountRow(
     account: AccountEntity,
     tint: Color,
     onOpen: () -> Unit,
+    onLongPress: () -> Unit,
     onToggleSleep: () -> Unit,
 ) {
     val colors = MuseHubTheme.colors
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClick = onOpen).padding(horizontal = 14.dp, vertical = 10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        QuotaRingAvatar(
-            displayName = account.displayName,
-            quotaPercent = account.quotaWeeklyPercent,
-            isSleeping = account.isSleeping,
-            avatarTint = tint,
-            size = 40.dp,
-        )
+        QuotaRingAvatar(account.displayName, account.quotaWeeklyPercent, account.isSleeping, tint, size = 40.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = account.displayName,
-                    style = MuseHubTextStyles.RowTitle,
-                    color = if (account.isSleeping) colors.textTertiary else colors.textPrimary,
-                    maxLines = 1,
-                )
+                Text(account.displayName, style = MuseHubTextStyles.RowTitle, color = if (account.isSleeping) colors.textTertiary else colors.textPrimary, maxLines = 1)
                 if (account.isPinnedKeepAlive) MusePinIcon(tint = colors.textTertiary)
             }
             val modeTag = if (account.isolationMode == IsolationMode.DEDICATED_SLOT) "Slot ${account.assignedSlotIndex ?: 1}" else "Shared"
-            Text(
-                text = "${account.regionPresetId.uppercase()} · $modeTag · ${if (account.isSleeping) "Sleeping" else "Ready"}",
-                style = MuseHubTextStyles.Meta,
-                color = colors.textTertiary,
-                maxLines = 1,
-            )
+            val authTag = when (account.lastAuthState) { AuthState.LOGGED_IN -> "Signed in"; AuthState.LOGGED_OUT -> "Sign in"; AuthState.UNKNOWN -> "Ready" }
+            Text("${account.regionPresetId.uppercase()} · $modeTag · ${if (account.isSleeping) "Sleeping" else authTag}", style = MuseHubTextStyles.Meta, color = colors.textTertiary, maxLines = 1)
         }
-        Box(
-            modifier = Modifier
-                .height(30.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(colors.bgWell)
-                .clickable(onClick = onToggleSleep)
-                .padding(horizontal = 12.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = if (account.isSleeping) "Wake" else (account.quotaWeeklyPercent?.let { "$it%" } ?: "—"),
-                style = MuseHubTextStyles.Control,
-                color = colors.textSecondary,
-            )
+        Box(Modifier.heightIn(min = 48.dp).clickable(onClick = onToggleSleep), contentAlignment = Alignment.Center) {
+            Box(Modifier.height(30.dp).clip(RoundedCornerShape(8.dp)).background(colors.bgWell).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                Text(if (account.isSleeping) "Wake" else (account.quotaWeeklyPercent?.let { "$it%" } ?: "—"), style = MuseHubTextStyles.Control, color = colors.textSecondary)
+            }
         }
     }
 }
@@ -305,36 +353,21 @@ private fun AddAccountDialog(
         containerColor = colors.bgSurface,
         title = { Text("Add account", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Display name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Display name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf("sg-sin", "us-nyc", "jp-tyo", "gb-lon").forEach { preset ->
                         FilterChipPill(preset.substringBefore("-").uppercase(), region == preset) { region = preset }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     FilterChipPill("Shared pool", !dedicated) { dedicated = false }
                     FilterChipPill("Dedicated slot", dedicated) { dedicated = true }
                 }
-                Text(
-                    text = "Dedicated slot isolates proxy/VPN routing in its own OS process.",
-                    style = MuseHubTextStyles.Meta,
-                    color = colors.textTertiary,
-                )
+                Text("Dedicated slot isolates proxy/VPN routing in its own OS process (activates in M3).", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
             }
         },
-        confirmButton = {
-            TextButton(
-                onClick = { onCreate(name, region, if (dedicated) IsolationMode.DEDICATED_SLOT else IsolationMode.SHARED_POOL) },
-                enabled = name.isNotBlank(),
-            ) { Text("Create", color = colors.textPrimary) }
-        },
+        confirmButton = { TextButton(onClick = { onCreate(name, region, if (dedicated) IsolationMode.DEDICATED_SLOT else IsolationMode.SHARED_POOL) }, enabled = name.isNotBlank()) { Text("Create", color = colors.textPrimary) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = colors.textSecondary) } },
     )
 }

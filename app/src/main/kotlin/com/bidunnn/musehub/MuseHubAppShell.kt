@@ -41,7 +41,7 @@ import com.bidunnn.musehub.feature.hub.HubRoute
 import com.bidunnn.musehub.feature.more.MoreScreen
 import com.bidunnn.musehub.feature.network.NetworkPlaceholderScreen
 import com.bidunnn.musehub.feature.queue.QueuePlaceholderScreen
-import com.bidunnn.musehub.feature.workspace.WorkspacePlaceholderScreen
+import com.bidunnn.musehub.feature.workspace.WorkspaceRoute
 
 private enum class TopTab(val label: String) { HUB("Hub"), QUEUE("Queue"), NETWORK("Network"), MORE("More") }
 
@@ -54,22 +54,19 @@ private sealed interface AppRoute {
 fun MuseHubAppShell(
     themeMode: ThemeMode,
     flagSecureEnabled: Boolean,
+    isolationStatusLabel: String,
+    isolationPassed: Boolean?,
     onThemeChange: (ThemeMode) -> Unit,
     onFlagSecureChange: (Boolean) -> Unit,
+    onRunIsolationSelfTest: () -> Unit,
 ) {
     val backStack = remember { mutableStateListOf<AppRoute>(AppRoute.Tab(TopTab.HUB)) }
     val current = backStack.last()
     val activeTab = (current as? AppRoute.Tab)?.tab
     val colors = MuseHubTheme.colors
 
-    BackHandler(enabled = backStack.size > 1) {
-        backStack.removeAt(backStack.lastIndex)
-    }
-
-    fun selectTab(tab: TopTab) {
-        backStack.clear()
-        backStack.add(AppRoute.Tab(tab))
-    }
+    BackHandler(enabled = backStack.size > 1) { backStack.removeAt(backStack.lastIndex) }
+    fun selectTab(tab: TopTab) { backStack.clear(); backStack.add(AppRoute.Tab(tab)) }
 
     val body: @Composable () -> Unit = {
         when (current) {
@@ -84,11 +81,18 @@ fun MuseHubAppShell(
                 TopTab.MORE -> MoreScreen(
                     themeMode = themeMode,
                     flagSecureEnabled = flagSecureEnabled,
+                    isolationStatusLabel = isolationStatusLabel,
+                    isolationPassed = isolationPassed,
                     onThemeChange = onThemeChange,
                     onFlagSecureChange = onFlagSecureChange,
+                    onRunIsolationSelfTest = onRunIsolationSelfTest,
                 )
             }
-            is AppRoute.Workspace -> WorkspacePlaceholderScreen()
+            is AppRoute.Workspace -> WorkspaceRoute(
+                accountId = current.accountId,
+                onBackHome = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) else selectTab(TopTab.HUB) },
+                onSwitchAccount = { nextId -> backStack[backStack.lastIndex] = AppRoute.Workspace(nextId) },
+            )
         }
     }
 
@@ -96,14 +100,8 @@ fun MuseHubAppShell(
         val useRail = maxWidth >= 600.dp && activeTab != null
         if (useRail) {
             Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {
-                Column(
-                    modifier = Modifier.width(80.dp).fillMaxHeight().background(colors.bgSurface).padding(vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    TopTab.entries.forEach { tab ->
-                        NavItem(tab = tab, selected = activeTab == tab, onClick = { selectTab(tab) })
-                    }
+                Column(Modifier.width(80.dp).fillMaxHeight().background(colors.bgSurface).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TopTab.entries.forEach { tab -> NavItem(tab, activeTab == tab) { selectTab(tab) } }
                 }
                 VerticalDivider(color = colors.borderSubtle, thickness = 1.dp)
                 Box(Modifier.weight(1f).fillMaxHeight()) { body() }
@@ -115,11 +113,7 @@ fun MuseHubAppShell(
                     Column(Modifier.fillMaxWidth().background(colors.bgSurface).windowInsetsPadding(WindowInsets.navigationBars)) {
                         HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
                         Row(Modifier.fillMaxWidth().height(68.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TopTab.entries.forEach { tab ->
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    NavItem(tab = tab, selected = activeTab == tab, onClick = { selectTab(tab) })
-                                }
-                            }
+                            TopTab.entries.forEach { tab -> Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { NavItem(tab, activeTab == tab) { selectTab(tab) } } }
                         }
                     }
                 }
@@ -132,19 +126,8 @@ fun MuseHubAppShell(
 private fun NavItem(tab: TopTab, selected: Boolean, onClick: () -> Unit) {
     val colors = MuseHubTheme.colors
     val iconTint: Color = if (selected) colors.textPrimary else colors.textTertiary
-    Column(
-        modifier = Modifier.clickable(onClick = onClick).padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .width(48.dp)
-                .height(28.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (selected) colors.navIndicator else Color.Transparent),
-            contentAlignment = Alignment.Center,
-        ) {
+    Column(modifier = Modifier.clickable(onClick = onClick).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Box(Modifier.width(48.dp).height(28.dp).clip(RoundedCornerShape(14.dp)).background(if (selected) colors.navIndicator else Color.Transparent), contentAlignment = Alignment.Center) {
             when (tab) {
                 TopTab.HUB -> MuseGridIcon(iconTint)
                 TopTab.QUEUE -> MuseInboxIcon(iconTint)

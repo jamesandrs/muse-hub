@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,8 +28,11 @@ import com.bidunnn.musehub.core.ui.theme.ThemeMode
 fun MoreScreen(
     themeMode: ThemeMode,
     flagSecureEnabled: Boolean,
+    isolationStatusLabel: String,
+    isolationPassed: Boolean?,
     onThemeChange: (ThemeMode) -> Unit,
     onFlagSecureChange: (Boolean) -> Unit,
+    onRunIsolationSelfTest: () -> Unit,
 ) {
     val colors = MuseHubTheme.colors
     Column(
@@ -58,7 +60,7 @@ fun MoreScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(34.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (selected) colors.ctaContainer else colors.bgSurface)
                         .clickable { onThemeChange(mode) },
@@ -68,7 +70,7 @@ fun MoreScreen(
                 }
             }
         }
-        Text("Privacy & modules", style = MuseHubTextStyles.SectionHeader, color = colors.textPrimary)
+        Text("Privacy & diagnostics", style = MuseHubTextStyles.SectionHeader, color = colors.textPrimary)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -87,9 +89,25 @@ fun MoreScreen(
                 MuseSwitch(checked = flagSecureEnabled, onCheckedChange = onFlagSecureChange)
             }
             HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onRunIsolationSelfTest).padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Isolation self-test", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+                    Text("Verify distinct ProfileStore jars with zero leakage", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+                }
+                val statusColor = when (isolationPassed) {
+                    true -> colors.statusOk
+                    false -> colors.statusDanger
+                    null -> colors.textSecondary
+                }
+                Text(isolationStatusLabel, style = MuseHubTextStyles.Control, color = statusColor)
+            }
+            HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text("Backup (.mhbak AES-256), Vault & Diagnostics", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
-                Text("Arrives in Milestones 2–5. Session cookie export stays OFF by default.", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+                Text("Backup (.mhbak AES-256) & Vault", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+                Text("Arrives in Milestone 5. Session cookie export stays OFF by default.", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
             }
         }
     }

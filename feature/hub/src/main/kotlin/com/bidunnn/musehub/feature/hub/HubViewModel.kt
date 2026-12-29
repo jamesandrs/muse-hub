@@ -10,6 +10,7 @@ import com.bidunnn.musehub.core.database.FolderDao
 import com.bidunnn.musehub.core.database.FolderEntity
 import com.bidunnn.musehub.core.database.IsolationMode
 import com.bidunnn.musehub.core.database.PendingDeletionStore
+import com.bidunnn.musehub.core.webviewengine.WebViewPool
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
 import javax.inject.Inject
@@ -25,10 +26,18 @@ data class HubUiState(
     val filter: HubFilter = HubFilter.All,
     val allAccounts: List<AccountEntity> = emptyList(),
     val visibleAccounts: List<AccountEntity> = emptyList(),
+    val warmAccounts: List<AccountEntity> = emptyList(),
     val folders: List<FolderEntity> = emptyList(),
     val regionPresets: List<SupportedRegion> = emptyList(),
     val showAddDialog: Boolean = false,
     val notice: String? = null,
+)
+
+private data class HubControls(
+    val query: String,
+    val filter: HubFilter,
+    val showAddDialog: Boolean,
+    val notice: String?,
 )
 
 @HiltViewModel
@@ -36,29 +45,31 @@ class HubViewModel @Inject constructor(
     private val accountDao: AccountDao,
     folderDao: FolderDao,
     private val pendingDeletionStore: PendingDeletionStore,
+    private val webViewPool: WebViewPool,
 ) : ViewModel() {
     private val registry = SupportedRegionRegistry.loadBundled()
     private val query = MutableStateFlow("")
     private val filter = MutableStateFlow<HubFilter>(HubFilter.All)
     private val showAdd = MutableStateFlow(false)
     private val notice = MutableStateFlow<String?>(null)
+    private val controls = combine(query, filter, showAdd, notice, ::HubControls)
 
     val uiState: StateFlow<HubUiState> = combine(
-        combine(accountDao.observeAll(), folderDao.observeAll(), ::Pair),
-        query,
-        filter,
-        showAdd,
-        notice,
-    ) { (accounts, folders), q, f, addOpen, msg ->
+        accountDao.observeAll(),
+        folderDao.observeAll(),
+        webViewPool.warmAccountIds,
+        controls,
+    ) { accounts, folders, warmIds, c ->
         HubUiState(
-            query = q,
-            filter = f,
+            query = c.query,
+            filter = c.filter,
             allAccounts = accounts,
-            visibleAccounts = HubFilters.apply(accounts, f, q),
+            visibleAccounts = HubFilters.apply(accounts, c.filter, c.query),
+            warmAccounts = accounts.filter { it.id in warmIds },
             folders = folders,
             regionPresets = registry.allRegions(),
-            showAddDialog = addOpen,
-            notice = msg,
+            showAddDialog = c.showAddDialog,
+            notice = c.notice,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -97,7 +108,9 @@ class HubViewModel @Inject constructor(
     }
 
     fun toggleSleep(account: AccountEntity) {
-        viewModelScope.launch { accountDao.setSleeping(account.id, !account.isSleeping) }
+        val nextSleep = !account.isSleeping
+        if (nextSleep) webViewPool.sleep(account.id)
+        viewModelScope.launch { accountDao.setSleeping(account.id, nextSleep) }
     }
 
     fun togglePin(account: AccountEntity) {
@@ -109,6 +122,7 @@ class HubViewModel @Inject constructor(
     }
 
     fun requestDelete(account: AccountEntity) {
+        webViewPool.sleep(account.id)
         viewModelScope.launch {
             pendingDeletionStore.enqueue(account.profileKey)
             accountDao.deleteById(account.id)
