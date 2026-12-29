@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
 
 @HiltViewModel
 class NetworkViewModel @Inject constructor(
-    accountDao: AccountDao,
+    private val accountDao: AccountDao,
     private val tunnelDao: TunnelDao,
     private val secretVault: SecretVault,
     private val tunnelManager: TunnelManager,
@@ -147,6 +147,40 @@ class NetworkViewModel @Inject constructor(
                 }
                 is AppResult.Failure -> res.error.message
             }
+        }
+    }
+
+
+    fun connectAutoWarp(account: AccountEntity) {
+        viewModelScope.launch {
+            _notice.value = "Registering/connecting Cloudflare WARP & checking endpoints..."
+            val targetCountry = registry.findById(account.regionPresetId)?.countryCode ?: "SG"
+            val res = tunnelManager.autoConnectWarp(
+                accountId = account.id,
+                preferredRegionCode = targetCountry,
+                requireExactRegion = false,
+            )
+            _notice.value = when (res) {
+                is AppResult.Success -> when (val st = res.value) {
+                    is TunnelState.VerifiedConnected -> {
+                        val matchedPreset = registry.findByCountryCode(st.trace.countryCode).firstOrNull()
+                        if (matchedPreset != null && matchedPreset.id != account.regionPresetId) {
+                            accountDao.upsert(account.copy(regionPresetId = matchedPreset.id))
+                        }
+                        "WARP connected: ${st.trace.countryCode} (${st.trace.colo}) · ${st.rttMs} ms · Spoof aligned"
+                    }
+                    is TunnelState.FailedBlocked -> st.reason
+                    else -> "WARP updating"
+                }
+                is AppResult.Failure -> res.error.message
+            }
+        }
+    }
+
+    fun resetWarpId(account: AccountEntity) {
+        viewModelScope.launch {
+            tunnelManager.resetWarpIdentity(account.id)
+            _notice.value = "WARP identity reset for ${account.displayName} — tap Auto-connect WARP for a fresh key"
         }
     }
 

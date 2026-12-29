@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -61,15 +63,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bidunnn.musehub.core.database.AccountEntity
-import com.bidunnn.musehub.core.database.DownloadRecordEntity
 import com.bidunnn.musehub.core.database.AutoApproveLevel
+import com.bidunnn.musehub.core.database.DownloadRecordEntity
 import com.bidunnn.musehub.core.database.IsolationMode
+import com.bidunnn.musehub.core.networkvpn.TunnelState
 import com.bidunnn.musehub.core.ui.components.MuseLockIcon
 import com.bidunnn.musehub.core.ui.components.MuseSwitch
 import com.bidunnn.musehub.core.ui.components.QuotaRingAvatar
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
-import com.bidunnn.musehub.core.networkvpn.TunnelState
 import com.bidunnn.musehub.core.webviewengine.IsolationModeGuard
 
 private val WorkspacePalette = listOf(
@@ -96,13 +98,16 @@ fun WorkspaceRoute(
     val tunnelStates by viewModel.tunnelStates.collectAsStateWithLifecycle()
     val progressMap by viewModel.loadingProgress.collectAsStateWithLifecycle()
     val errorMap by viewModel.pageErrors.collectAsStateWithLifecycle()
-    val progress = progressMap[accountId] ?: 100
-    val pageError = errorMap[accountId]
-    val tunnelState = tunnelStates[accountId]
+    val currentUrlMap by viewModel.currentUrls.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val externalPrompt by viewModel.externalPrompt.collectAsStateWithLifecycle()
 
     val account = accounts.firstOrNull { it.id == accountId }
+    val tunnelState = tunnelStates[accountId]
+    val progress = progressMap[accountId] ?: 100
+    val pageError = errorMap[accountId]
+    val currentHost = currentUrlMap[accountId]?.removePrefix("https://")?.substringBefore("/").orEmpty()
+
     var showQuickSheet by remember { mutableStateOf(false) }
     var showDownloadsSheet by remember { mutableStateOf(false) }
     var showImportSession by remember { mutableStateOf(false) }
@@ -118,11 +123,7 @@ fun WorkspaceRoute(
         }
         val data = result.data!!
         val clip = data.clipData
-        val uris = if (clip != null) {
-            Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
-        } else {
-            data.data?.let { arrayOf(it) }
-        }
+        val uris = if (clip != null) Array(clip.itemCount) { i -> clip.getItemAt(i).uri } else data.data?.let { arrayOf(it) }
         cb.onReceiveValue(uris)
     }
 
@@ -131,14 +132,9 @@ fun WorkspaceRoute(
             pendingFileCallback?.onReceiveValue(null)
             pendingFileCallback = cb
             val intent = params.createIntent().apply {
-                if (params.mode == android.webkit.WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
-                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                }
+                if (params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }
-            runCatching { filePicker.launch(intent) }.onFailure {
-                pendingFileCallback = null
-                cb.onReceiveValue(null)
-            }.isSuccess
+            runCatching { filePicker.launch(intent) }.onFailure { pendingFileCallback = null; cb.onReceiveValue(null) }.isSuccess
         }
         onDispose {
             pendingFileCallback?.onReceiveValue(null)
@@ -148,65 +144,34 @@ fun WorkspaceRoute(
         }
     }
 
-    BackHandler {
-        viewModel.park(accountId)
-        onBackHome()
-    }
+    BackHandler { viewModel.park(accountId); onBackHome() }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.bgCanvas)
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+        modifier = Modifier.fillMaxSize().background(colors.bgCanvas).windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
     ) {
-        // Slim honest 52dp top bar (DESIGN.md §6.2 — zero floating edge pill)
-        Row(
-            modifier = Modifier.fillMaxWidth().height(52.dp).background(colors.bgSurface).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier.size(48.dp).clip(CircleShape).clickable {
-                    viewModel.park(accountId)
-                    onBackHome()
-                },
-                contentAlignment = Alignment.Center,
-            ) {
+        Row(Modifier.fillMaxWidth().height(52.dp).background(colors.bgSurface).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(48.dp).clip(CircleShape).clickable { viewModel.park(accountId); onBackHome() }, contentAlignment = Alignment.Center) {
                 Text("<-", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
             }
-            Row(
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp).clickable { showQuickSheet = true }.padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable { showQuickSheet = true }.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (account != null) {
-                    QuotaRingAvatar(
-                        displayName = account.displayName,
-                        quotaPercent = account.quotaWeeklyPercent,
-                        isSleeping = account.isSleeping,
-                        avatarTint = WorkspacePalette[Math.floorMod(account.sortOrder, WorkspacePalette.size)],
-                        size = 30.dp,
-                    )
+                    QuotaRingAvatar(account.displayName, account.quotaWeeklyPercent, account.isSleeping, WorkspacePalette[Math.floorMod(account.sortOrder, WorkspacePalette.size)], size = 30.dp)
                     Column(Modifier.weight(1f)) {
                         Text("${account.displayName} v", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary, maxLines = 1)
                         val modeLabel = if (account.isolationMode == IsolationMode.DEDICATED_SLOT) "Slot" else "Shared"
-                        Text("${account.regionPresetId.uppercase()} · $modeLabel · ${account.autoApproveLevel.name}", style = MuseHubTextStyles.Meta, color = colors.textTertiary, maxLines = 1)
+                        val sub = if (currentHost.isNotBlank()) "$currentHost · ${account.regionPresetId.uppercase()}" else "${account.regionPresetId.uppercase()} · $modeLabel · ${account.autoApproveLevel.name}"
+                        Text(sub, style = MuseHubTextStyles.Meta, color = colors.textTertiary, maxLines = 1)
                     }
                 } else {
                     Text(if (accountId == "split") "Split view" else "Workspace", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
                 }
             }
             if (account != null) {
-                Box(
-                    modifier = Modifier.heightIn(min = 48.dp).clickable { viewModel.reload(accountId) }.padding(horizontal = 10.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
+                Box(Modifier.heightIn(min = 48.dp).clickable { viewModel.reload(accountId) }.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                     Text("Reload", style = MuseHubTextStyles.Control, color = colors.textSecondary)
                 }
             }
-            Box(
-                modifier = Modifier.heightIn(min = 48.dp).clickable { showDownloadsSheet = true }.padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
+            Box(Modifier.heightIn(min = 48.dp).clickable { showDownloadsSheet = true }.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                 Text("Files", style = MuseHubTextStyles.Control, color = colors.textSecondary)
             }
         }
@@ -217,17 +182,13 @@ fun WorkspaceRoute(
             }
         }
         pageError?.let { err ->
-            Row(
-                Modifier.fillMaxWidth().background(colors.statusDangerContainer).padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("Load issue: $err", style = MuseHubTextStyles.Meta, color = colors.statusDanger, modifier = Modifier.weight(1f), maxLines = 2)
+            Row(Modifier.fillMaxWidth().background(colors.statusDangerContainer).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(err, style = MuseHubTextStyles.Meta, color = colors.statusDanger, modifier = Modifier.weight(1f), maxLines = 2)
                 Text("Reload", style = MuseHubTextStyles.Control, color = colors.textPrimary, modifier = Modifier.clickable { viewModel.reload(accountId) }.padding(4.dp))
                 Text("Home", style = MuseHubTextStyles.Control, color = colors.statusOk, modifier = Modifier.clickable { viewModel.goHome(accountId) }.padding(4.dp))
             }
         }
-        if (quickPrompts.isNotEmpty()) {
+        if (quickPrompts.isNotEmpty() && account != null) {
             Row(Modifier.fillMaxWidth().background(colors.bgSurface).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 quickPrompts.take(8).forEach { sp ->
                     Box(Modifier.clip(RoundedCornerShape(8.dp)).background(colors.bgWell).clickable {
@@ -239,15 +200,8 @@ fun WorkspaceRoute(
                 }
             }
         }
-
         notice?.let { n ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(if (n.isError) colors.statusDangerContainer else colors.statusOkContainer)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Row(Modifier.fillMaxWidth().background(if (n.isError) colors.statusDangerContainer else colors.statusOkContainer).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(n.text, style = MuseHubTextStyles.Meta, color = if (n.isError) colors.statusDanger else colors.statusOk, modifier = Modifier.weight(1f))
                 Text("Dismiss", style = MuseHubTextStyles.Control, color = colors.textPrimary, modifier = Modifier.clickable(onClick = viewModel::dismissNotice).padding(horizontal = 6.dp, vertical = 4.dp))
             }
@@ -266,14 +220,8 @@ fun WorkspaceRoute(
                 onMaximize = onSwitchAccount,
                 onOpenNetwork = onOpenNetwork,
             )
-            account == null -> WorkspaceMessageCard(
-                title = "Account not found",
-                body = "Return to Hub and select or create a profile.",
-            )
-            !IsolationModeGuard.canOpenInSharedPool(account.isolationMode) -> WorkspaceMessageCard(
-                title = "Dedicated slot pending M3",
-                body = IsolationModeGuard.blockedMessage(account.displayName),
-            )
+            account == null -> WorkspaceMessageCard("Account not found", "Return to Hub and select or create a profile.")
+            !IsolationModeGuard.canOpenInSharedPool(account.isolationMode) -> WorkspaceMessageCard("Dedicated slot pending M3", IsolationModeGuard.blockedMessage(account.displayName))
             else -> {
                 val canvasInt = colors.bgCanvas.toArgb()
                 val isDark = colors.isDark
@@ -283,22 +231,22 @@ fun WorkspaceRoute(
                         factory = { ctx ->
                             val wv = viewModel.acquireWebView(account, ctx, canvasInt, isDark) ?: error("Shared pool unavailable")
                             (wv.parent as? ViewGroup)?.removeView(wv)
+                            wv.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                            wv.onResume()
+                            wv.resumeTimers()
                             wv
                         },
+                        update = { wv -> wv.onResume(); wv.resumeTimers() },
                     )
                 }
             }
         }
     }
 
-
     if (showImportSession && account != null) {
         var jsonInput by remember { mutableStateOf("") }
         val jsonPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) {
-                showImportSession = false
-                viewModel.importSessionFromUri(account, uri)
-            }
+            if (uri != null) { showImportSession = false; viewModel.importSessionFromUri(account, uri) }
         }
         AlertDialog(
             onDismissRequest = { showImportSession = false },
@@ -306,59 +254,25 @@ fun WorkspaceRoute(
             title = { Text("Import session (JSON)", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Paste Cookie-Editor JSON array, {cookies:[...]}, or {hatch_sess:...}. Stored strictly inside ${account.displayName} ProfileStore.",
-                        style = MuseHubTextStyles.Meta,
-                        color = colors.textTertiary,
-                    )
-                    OutlinedTextField(
-                        value = jsonInput,
-                        onValueChange = { jsonInput = it },
-                        label = { Text("Cookie JSON") },
-                        maxLines = 6,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    TextButton(onClick = { jsonPicker.launch(arrayOf("application/json", "text/*", "*/*")) }) {
-                        Text("Pick .json file instead", color = colors.statusOk)
-                    }
+                    Text("Paste Cookie-Editor JSON array, {cookies:[...]}, or {hatch_sess:...}. Stored strictly in ${account.displayName}.", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+                    OutlinedTextField(jsonInput, { jsonInput = it }, label = { Text("Cookie JSON") }, maxLines = 6, modifier = Modifier.fillMaxWidth())
+                    TextButton(onClick = { jsonPicker.launch(arrayOf("application/json", "text/*", "*/*")) }) { Text("Pick .json file instead", color = colors.statusOk) }
                 }
             },
-            confirmButton = {
-                TextButton(
-                    onClick = { showImportSession = false; viewModel.importSessionJson(account, jsonInput) },
-                    enabled = jsonInput.isNotBlank(),
-                ) { Text("Import & reload", color = colors.textPrimary) }
-            },
+            confirmButton = { TextButton(onClick = { showImportSession = false; viewModel.importSessionJson(account, jsonInput) }, enabled = jsonInput.isNotBlank()) { Text("Import & reload", color = colors.textPrimary) } },
             dismissButton = { TextButton(onClick = { showImportSession = false }) { Text("Cancel", color = colors.textSecondary) } },
         )
     }
 
     if (showQuickSheet && account != null) {
-        ModalBottomSheet(
-            onDismissRequest = { showQuickSheet = false },
-            containerColor = colors.bgSurface,
-        ) {
+        ModalBottomSheet(onDismissRequest = { showQuickSheet = false }, containerColor = colors.bgSurface) {
             QuickAccountSheetContent(
                 current = account,
                 accounts = accounts,
                 warmIds = warmIds,
-                onSwitch = { nextId ->
-                    showQuickSheet = false
-                    if (nextId != account.id) {
-                        viewModel.park(account.id)
-                        onSwitchAccount(nextId)
-                    }
-                },
-                onSleepAndClose = {
-                    showQuickSheet = false
-                    viewModel.sleep(account.id)
-                    onBackHome()
-                },
-                onKeepWarmHome = {
-                    showQuickSheet = false
-                    viewModel.park(account.id)
-                    onBackHome()
-                },
+                onSwitch = { nextId -> showQuickSheet = false; if (nextId != account.id) { viewModel.park(account.id); onSwitchAccount(nextId) } },
+                onSleepAndClose = { showQuickSheet = false; viewModel.sleep(account.id); onBackHome() },
+                onKeepWarmHome = { showQuickSheet = false; viewModel.park(account.id); onBackHome() },
                 onOpenSpoof = { showQuickSheet = false; onOpenSpoof(account.id) },
                 onOpenNetwork = { showQuickSheet = false; onOpenNetwork() },
                 onReload = { showQuickSheet = false; viewModel.reload(account.id) },
@@ -371,20 +285,11 @@ fun WorkspaceRoute(
     }
 
     if (showDownloadsSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showDownloadsSheet = false },
-            containerColor = colors.bgSurface,
-        ) {
-            DownloadsSheetContent(
-                downloads = downloads,
-                onOpen = { rec ->
-                    val open = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(Uri.parse(rec.safUri), rec.mimeType)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    try { context.startActivity(open) } catch (_: Exception) {}
-                },
-            )
+        ModalBottomSheet(onDismissRequest = { showDownloadsSheet = false }, containerColor = colors.bgSurface) {
+            DownloadsSheetContent(downloads = downloads) { rec ->
+                val open = Intent(Intent.ACTION_VIEW).apply { setDataAndType(Uri.parse(rec.safUri), rec.mimeType); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                try { context.startActivity(open) } catch (_: Exception) {}
+            }
         }
     }
 
@@ -392,29 +297,10 @@ fun WorkspaceRoute(
         AlertDialog(
             onDismissRequest = viewModel::dismissExternalPrompt,
             containerColor = colors.bgSurface,
-            title = {
-                Text(
-                    text = if (prompt.isGoogleSso) "Open sign-in in browser" else "Open external link",
-                    style = MuseHubTextStyles.SubTitle,
-                    color = colors.textPrimary,
-                )
-            },
-            text = {
-                Text(
-                    text = if (prompt.isGoogleSso) {
-                        "Google blocks embedded WebView sign-in (disallowed_useragent). Open this link in Custom Tabs or use email login inside Muse."
-                    } else prompt.url,
-                    style = MuseHubTextStyles.Body,
-                    color = colors.textSecondary,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.dismissExternalPrompt()
-                    try { CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(prompt.url)) } catch (_: Exception) {}
-                }) { Text("Open in browser", color = colors.textPrimary) }
-            },
-            dismissButton = { TextButton(onClick = viewModel::dismissExternalPrompt) { Text("Cancel", color = colors.textSecondary) } },
+            title = { Text(if (prompt.isGoogleSso) "Open sign-in in browser" else "Open external link", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary) },
+            text = { Text(if (prompt.isGoogleSso) "Google blocks embedded WebView sign-in (disallowed_useragent). Open in Custom Tabs or use email/Meta login." else prompt.url, style = MuseHubTextStyles.Body, color = colors.textSecondary) },
+            confirmButton = { TextButton(onClick = { viewModel.dismissExternalPrompt(); try { CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(prompt.url)) } catch (_: Exception) {} }) { Text("Open in browser", color = colors.textPrimary) } },
+            dismissButton = { TextButton(onClick = { viewModel.dismissExternalPrompt(); if (currentHost.isBlank()) viewModel.goHome(accountId) }) { Text("Cancel", color = colors.textSecondary) } },
         )
     }
 }
@@ -423,15 +309,7 @@ fun WorkspaceRoute(
 private fun WorkspaceMessageCard(title: String, body: String) {
     val colors = MuseHubTheme.colors
     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(colors.bgSurface)
-                .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp)).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MuseHubTextStyles.SubTitle, color = colors.textPrimary)
             Text(body, style = MuseHubTextStyles.Body, color = colors.textSecondary)
         }
@@ -455,24 +333,14 @@ private fun QuickAccountSheetContent(
     onWatchChange: (Boolean) -> Unit,
 ) {
     val colors = MuseHubTheme.colors
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Warm accounts (no reload)", style = MuseHubTextStyles.SectionHeader, color = colors.textPrimary)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             accounts.forEach { acc ->
                 val isCurrent = acc.id == current.id
                 val isWarm = acc.id in warmIds
-                Column(
-                    modifier = Modifier.clickable { onSwitch(acc.id) }.padding(4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    QuotaRingAvatar(
-                        displayName = acc.displayName,
-                        quotaPercent = acc.quotaWeeklyPercent,
-                        isSleeping = acc.isSleeping && !isWarm,
-                        avatarTint = WorkspacePalette[Math.floorMod(acc.sortOrder, WorkspacePalette.size)],
-                        size = 42.dp,
-                    )
+                Column(Modifier.clickable { onSwitch(acc.id) }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    QuotaRingAvatar(acc.displayName, acc.quotaWeeklyPercent, acc.isSleeping && !isWarm, WorkspacePalette[Math.floorMod(acc.sortOrder, WorkspacePalette.size)], size = 42.dp)
                     Text(acc.displayName.take(8), style = if (isCurrent) MuseHubTextStyles.Control else MuseHubTextStyles.Meta, color = if (isCurrent) colors.textPrimary else colors.textSecondary)
                 }
             }
@@ -499,36 +367,27 @@ private fun QuickAccountSheetContent(
             }
             MuseSwitch(checked = current.isWatched, onCheckedChange = onWatchChange)
         }
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onReload), verticalAlignment = Alignment.CenterVertically) {
-            Text("Reload page", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
-        }
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onGoHome), verticalAlignment = Alignment.CenterVertically) {
-            Text("Go to muse.ai home", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
-        }
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onImportSession), verticalAlignment = Alignment.CenterVertically) {
-            Text("Import session (JSON)", style = MuseHubTextStyles.RowTitle, color = colors.statusOk)
-        }
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onOpenSpoof), verticalAlignment = Alignment.CenterVertically) {
-            Text("Region & device spoof", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
-        }
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onOpenNetwork), verticalAlignment = Alignment.CenterVertically) {
-            Text("Network & proxy / WireGuard", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
-        }
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onKeepWarmHome), verticalAlignment = Alignment.CenterVertically) {
-            Text("Return to Hub (keep warm)", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
-        }
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onSleepAndClose), verticalAlignment = Alignment.CenterVertically) {
-            Text("Sleep & keep login (free RAM)", style = MuseHubTextStyles.RowTitle, color = colors.statusDanger)
-        }
+        HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+        SheetRow("Reload page", onClick = onReload)
+        SheetRow("Reset blank & go to muse.ai", onClick = onGoHome)
+        SheetRow("Import session (JSON)", color = colors.statusOk, onClick = onImportSession)
+        SheetRow("Region & device spoof", onClick = onOpenSpoof)
+        SheetRow("Network & WARP / proxy", onClick = onOpenNetwork)
+        SheetRow("Return to Hub (keep warm)", onClick = onKeepWarmHome)
+        SheetRow("Sleep & keep login (free RAM)", color = colors.statusDanger, onClick = onSleepAndClose)
         Spacer(Modifier.height(16.dp))
     }
 }
 
 @Composable
-private fun DownloadsSheetContent(
-    downloads: List<DownloadRecordEntity>,
-    onOpen: (DownloadRecordEntity) -> Unit,
-) {
+private fun SheetRow(label: String, color: Color = MuseHubTheme.colors.textPrimary, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MuseHubTextStyles.RowTitle, color = color)
+    }
+}
+
+@Composable
+private fun DownloadsSheetContent(downloads: List<DownloadRecordEntity>, onOpen: (DownloadRecordEntity) -> Unit) {
     val colors = MuseHubTheme.colors
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Downloads (Muse Hub)", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary)
@@ -536,10 +395,7 @@ private fun DownloadsSheetContent(
             Text("No downloads saved yet.", style = MuseHubTextStyles.Body, color = colors.textSecondary)
         } else {
             downloads.take(10).forEach { rec ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { onOpen(rec) },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { onOpen(rec) }, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(rec.filename, style = MuseHubTextStyles.MonoData, color = colors.textPrimary, maxLines = 1)
                         Text("${rec.bytesLoaded / 1024} KB · ${rec.sourceKind.name}", style = MuseHubTextStyles.Meta, color = colors.textTertiary)

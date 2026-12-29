@@ -4,6 +4,8 @@ import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.MutableContextWrapper
+import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Bundle
@@ -11,6 +13,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.Parcel
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -79,6 +83,9 @@ class WebViewPool @Inject constructor(
     private val _pageErrors = MutableStateFlow<Map<String, String?>>(emptyMap())
     val pageErrors: StateFlow<Map<String, String?>> = _pageErrors.asStateFlow()
 
+    private val _currentUrls = MutableStateFlow<Map<String, String>>(emptyMap())
+    val currentUrls: StateFlow<Map<String, String>> = _currentUrls.asStateFlow()
+
     var onUrlChanged: ((accountId: String, url: String) -> Unit)? = null
     var onAuthState: ((accountId: String, state: AuthState) -> Unit)? = null
     var onExternalUrl: ((accountId: String, target: LinkTarget, url: String) -> Unit)? = null
@@ -103,13 +110,19 @@ class WebViewPool @Inject constructor(
         entries[account.id]?.let { existing ->
             existing.wrapper.baseContext = hostContext
             existing.webView.setBackgroundColor(canvasColorInt)
+            existing.webView.onResume()
+            existing.webView.resumeTimers()
             existing.state = existing.state.copy(isVisible = true, lastUsedEpochMs = now, isPinnedKeepAlive = account.isPinnedKeepAlive)
             return existing.webView
         }
+        if ((appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
         val wrapper = MutableContextWrapper(hostContext)
         val webView = WebView(wrapper).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setBackgroundColor(canvasColorInt)
-            configureDefaults(this, isDark)
+            configureDefaults(this)
         }
         val profile = ProfileStore.getInstance().getOrCreateProfile(account.profileKey)
         WebViewCompat.setProfile(webView, profile.name)
@@ -124,6 +137,7 @@ class WebViewPool @Inject constructor(
                 WebViewCompat.addDocumentStartJavaScript(webView, spoofJs, setOf("https://muse.ai", "https://*.muse.ai"))
             }
         }
+        // Register WebMessageListeners strictly BEFORE first loadUrl/restoreState (Chromium #590820323)
         ApprovalBridge.attachBeforeFirstLoad(
             webView = webView,
             accountId = account.id,
@@ -131,7 +145,6 @@ class WebViewPool @Inject constructor(
             onCardDetected = { req -> mainHandler.post { onApprovalCard?.invoke(req) } },
             onBannerDetected = { id, label -> mainHandler.post { onApprovalBanner?.invoke(id, label) } },
         )
-        // Register WebMessageListener + document-start script strictly BEFORE first loadUrl/restoreState
         BlobDownloadBridge.attachBeforeFirstLoad(
             webView = webView,
             accountId = account.id,
@@ -162,7 +175,10 @@ class WebViewPool @Inject constructor(
         }
 
         val restored = restoreSnapshot(account.id, webView)
-        if (!restored) webView.loadUrl(account.lastChatUrl.ifBlank { "https://muse.ai" })
+        val restoredUrl = if (restored) webView.url.orEmpty() else ""
+        if (!restored || !restoredUrl.startsWith("https://")) {
+            webView.loadUrl(account.lastChatUrl.takeIf { it.startsWith("https://") } ?: "https://muse.ai")
+        }
 
         entries[account.id] = Entry(
             accountId = account.id,
@@ -177,38 +193,18 @@ class WebViewPool @Inject constructor(
     }
 
     @UiThread
-    fun park(accountId: String) {
-        val entry = entries[accountId] ?: return
-        entry.state = entry.state.copy(isVisible = false, lastUsedEpochMs = System.currentTimeMillis())
-        entry.wrapper.baseContext = appContext
-        saveSnapshot(accountId, entry.webView)
-        flushCookies(entry.webView)
-    }
-
-    @UiThread
-    fun executeApprovalDecision(accountId: String, approvalId: String, button: ButtonOption) {
-        val entry = entries[accountId] ?: return
-        mainHandler.post { ApprovalBridge.executeDecision(entry.webView, approvalId, button) }
-    }
-
-    @UiThread
-    fun expandApprovalBanner(accountId: String, label: String) {
-        val entry = entries[accountId] ?: return
-        val safe = if (label == "Approvals") "Approvals" else "Review"
-        val js = """(function(){var bs=document.querySelectorAll("button,[role=button]");for(var i=0;i<bs.length;i++){if((bs[i].innerText||"").trim()==="$safe"){bs[i].click();return true;}}return false;})();"""
-        mainHandler.post { entry.webView.evaluateJavascript(js, null) }
-    }
-
-    @UiThread
     fun reload(accountId: String) {
         _pageErrors.value = _pageErrors.value.toMutableMap().apply { remove(accountId) }
-        entries[accountId]?.webView?.reload()
+        val wv = entries[accountId]?.webView ?: return
+        val u = wv.url.orEmpty()
+        if (!u.startsWith("https://")) wv.loadUrl("https://muse.ai") else wv.reload()
     }
 
     @UiThread
-    fun loadUrl(accountId: String, url: String) {
+    fun clearSnapshotAndGoHome(accountId: String) {
+        File(stateDir, "$accountId.bin").delete()
         _pageErrors.value = _pageErrors.value.toMutableMap().apply { remove(accountId) }
-        entries[accountId]?.webView?.loadUrl(url)
+        entries[accountId]?.webView?.loadUrl("https://muse.ai")
     }
 
     @UiThread
@@ -235,8 +231,31 @@ class WebViewPool @Inject constructor(
     }
 
     @UiThread
+    fun executeApprovalDecision(accountId: String, approvalId: String, button: ButtonOption) {
+        val entry = entries[accountId] ?: return
+        mainHandler.post { ApprovalBridge.executeDecision(entry.webView, approvalId, button) }
+    }
+
+    @UiThread
+    fun expandApprovalBanner(accountId: String, label: String) {
+        val entry = entries[accountId] ?: return
+        val safe = if (label == "Approvals") "Approvals" else "Review"
+        val js = """(function(){var bs=document.querySelectorAll("button,[role=button]");for(var i=0;i<bs.length;i++){if((bs[i].innerText||"").trim()==="$safe"){bs[i].click();return true;}}return false;})();"""
+        mainHandler.post { entry.webView.evaluateJavascript(js, null) }
+    }
+
+    @UiThread
     fun parkAllWarm() {
         entries.keys.toList().forEach(::park)
+    }
+
+    @UiThread
+    fun park(accountId: String) {
+        val entry = entries[accountId] ?: return
+        entry.state = entry.state.copy(isVisible = false, lastUsedEpochMs = System.currentTimeMillis())
+        entry.wrapper.baseContext = appContext
+        saveSnapshot(accountId, entry.webView)
+        flushCookies(entry.webView)
     }
 
     @UiThread
@@ -267,9 +286,6 @@ class WebViewPool @Inject constructor(
     }
 
     private fun buildClient(accountId: String, profile: Profile): WebViewClient = object : WebViewClient() {
-        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-            handler.cancel()
-        }
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val url = request.url.toString()
             if (url != "about:blank" && shouldBlockEgress?.invoke(accountId) == true) {
@@ -277,16 +293,37 @@ class WebViewPool @Inject constructor(
             }
             return null
         }
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            val url = request.url.toString()
-            return when (val target = PopupPolicy.classify(url)) {
-                LinkTarget.INTERNAL -> false
-                LinkTarget.GOOGLE_SSO -> { onExternalUrl?.invoke(accountId, target, url); true }
-                LinkTarget.EXTERNAL -> { onExternalUrl?.invoke(accountId, target, url); true }
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel()
+            _pageErrors.value = _pageErrors.value.toMutableMap().apply {
+                put(accountId, "SSL error on ${error.url} — enable WARP/VPN")
             }
         }
-        override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+            if (request.isForMainFrame && errorResponse.statusCode >= 400) {
+                _pageErrors.value = _pageErrors.value.toMutableMap().apply {
+                    put(accountId, "HTTP ${errorResponse.statusCode} on ${request.url.host}")
+                }
+            }
+        }
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            _pageErrors.value = _pageErrors.value.toMutableMap().apply {
+                put(accountId, "WebView renderer stopped — tap Reload")
+            }
+            sleep(accountId)
+            return true
+        }
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             _pageErrors.value = _pageErrors.value.toMutableMap().apply { remove(accountId) }
+            _currentUrls.value = _currentUrls.value.toMutableMap().apply { put(accountId, url) }
+        }
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url.toString()
+            if (!url.startsWith("http://") && !url.startsWith("https://")) return true
+            return when (val target = PopupPolicy.classify(url)) {
+                LinkTarget.INTERNAL -> false
+                LinkTarget.GOOGLE_SSO, LinkTarget.EXTERNAL -> { onExternalUrl?.invoke(accountId, target, url); true }
+            }
         }
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (!request.isForMainFrame) return
@@ -301,7 +338,7 @@ class WebViewPool @Inject constructor(
         }
         override fun onPageFinished(view: WebView, url: String) {
             _loadingProgress.value = _loadingProgress.value.toMutableMap().apply { put(accountId, 100) }
-            _pageErrors.value = _pageErrors.value.toMutableMap().apply { remove(accountId) }
+            _currentUrls.value = _currentUrls.value.toMutableMap().apply { put(accountId, url) }
             profile.cookieManager.flush()
             if (url.startsWith("https://muse.ai")) onUrlChanged?.invoke(accountId, url)
             val cookies = profile.cookieManager.getCookie("https://muse.ai")
@@ -323,6 +360,7 @@ class WebViewPool @Inject constructor(
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(popup: WebView, req: WebResourceRequest): Boolean {
                         val targetUrl = req.url.toString()
+                        if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) { popup.destroy(); return true }
                         when (val target = PopupPolicy.classify(targetUrl)) {
                             LinkTarget.INTERNAL -> parent.loadUrl(targetUrl)
                             LinkTarget.GOOGLE_SSO, LinkTarget.EXTERNAL -> onExternalUrl?.invoke(accountId, target, targetUrl)
@@ -361,7 +399,7 @@ class WebViewPool @Inject constructor(
         }
     }
 
-    private fun configureDefaults(webView: WebView, isDark: Boolean) {
+    private fun configureDefaults(webView: WebView) {
         val s = webView.settings
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
@@ -373,11 +411,13 @@ class WebViewPool @Inject constructor(
         s.mediaPlaybackRequiresUserGesture = false
         s.userAgentString = s.userAgentString.replace("; wv", "")
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, isDark)
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, false)
         }
     }
 
     private fun saveSnapshot(accountId: String, webView: WebView) {
+        val u = webView.url.orEmpty()
+        if (!u.startsWith("https://")) return
         val bundle = Bundle()
         if (WebViewFeature.isFeatureSupported(WebViewFeature.SAVE_STATE)) {
             WebViewCompat.saveState(webView, bundle, MAX_SNAPSHOT_BYTES, false)

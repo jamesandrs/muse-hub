@@ -56,6 +56,7 @@ class WorkspaceViewModel @Inject constructor(
     val warmIds: StateFlow<Set<String>> = webViewPool.warmAccountIds
     val loadingProgress: StateFlow<Map<String, Int>> = webViewPool.loadingProgress
     val pageErrors: StateFlow<Map<String, String?>> = webViewPool.pageErrors
+    val currentUrls: StateFlow<Map<String, String>> = webViewPool.currentUrls
     val tunnelStates: StateFlow<Map<String, TunnelState>> = tunnelManager.states
 
     private val _notice = MutableStateFlow<WorkspaceNotice?>(null)
@@ -98,7 +99,7 @@ class WorkspaceViewModel @Inject constructor(
     }
 
     fun reload(accountId: String) { webViewPool.reload(accountId) }
-    fun goHome(accountId: String) { webViewPool.loadUrl(accountId, "https://muse.ai") }
+    fun goHome(accountId: String) { webViewPool.clearSnapshotAndGoHome(accountId) }
     fun park(accountId: String) { webViewPool.park(accountId) }
     fun sleep(accountId: String) { webViewPool.sleep(accountId); viewModelScope.launch { accountDao.setSleeping(accountId, true) } }
     fun setAutoApproveLevel(account: AccountEntity, level: AutoApproveLevel) { viewModelScope.launch { accountDao.upsert(account.copy(autoApproveLevel = level)) } }

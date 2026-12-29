@@ -54,13 +54,16 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
     var proxyInput by remember { mutableStateOf("") }
     var wgInput by remember { mutableStateOf("") }
     var pendingWgStart by remember { mutableStateOf(false) }
+    var pendingAutoWarp by remember { mutableStateOf(false) }
     val selectedAccount = accounts.firstOrNull { it.id == selectedId } ?: accounts.firstOrNull()
 
     val vpnConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        if (res.resultCode == Activity.RESULT_OK && pendingWgStart && selectedAccount != null) {
-            viewModel.connectWireGuard(selectedAccount, wgInput)
+        if (res.resultCode == Activity.RESULT_OK && selectedAccount != null) {
+            if (pendingAutoWarp) viewModel.connectAutoWarp(selectedAccount)
+            else if (pendingWgStart) viewModel.connectWireGuard(selectedAccount, wgInput)
         }
         pendingWgStart = false
+        pendingAutoWarp = false
     }
 
     LazyColumn(
@@ -101,6 +104,27 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
                         }
                     }
                 }
+            }
+        }
+        item {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface).border(1.dp, colors.statusOk, RoundedCornerShape(18.dp)).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Cloudflare WARP (automatic)", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+                Text("Zero manual config: auto-registers a free WARP key, sweeps endpoints, verifies Muse-supported country via cdn-cgi/trace, and aligns your spoof preset.", style = MuseHubTextStyles.Meta, color = colors.textSecondary)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton("Auto-connect WARP", colors.ctaContainer, colors.ctaOnContainer, Modifier.weight(1.4f)) {
+                        val acc = selectedAccount ?: return@ActionButton
+                        val intent = viewModel.prepareVpnConsent()
+                        if (intent != null) { pendingAutoWarp = true; vpnConsent.launch(intent) }
+                        else viewModel.connectAutoWarp(acc)
+                    }
+                    ActionButton("Reset ID", colors.bgWell, colors.textPrimary, Modifier.weight(1f)) {
+                        selectedAccount?.let(viewModel::resetWarpId)
+                    }
+                }
+                Text("Note: free WARP uses Cloudflare's nearest PoP. If your ISP forces ID (CGK), attach a SG/US/JP proxy or WireGuard .conf below.", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
             }
         }
         item {

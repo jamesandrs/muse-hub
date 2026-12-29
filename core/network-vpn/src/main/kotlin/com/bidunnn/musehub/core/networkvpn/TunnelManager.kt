@@ -4,17 +4,24 @@ import com.bidunnn.musehub.core.common.AppError
 import com.bidunnn.musehub.core.common.AppResult
 import com.bidunnn.musehub.core.common.SupportedRegionRegistry
 import com.bidunnn.musehub.core.database.TunnelKind
+import com.bidunnn.musehub.core.security.SecretVault
+import java.net.Proxy
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 @Singleton
 class TunnelManager @Inject constructor(
     private val wireGuardEngine: WireGuardEngine,
+    private val secretVault: SecretVault,
 ) {
     private val registry = SupportedRegionRegistry.loadBundled()
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val relays = linkedMapOf<String, LocalProxyRelay>()
     private val endpoints = linkedMapOf<String, LocalProxyEndpoint>()
     private val _states = MutableStateFlow<Map<String, TunnelState>>(emptyMap())
@@ -23,22 +30,99 @@ class TunnelManager @Inject constructor(
     private val _lastAuthError = MutableStateFlow<String?>(null)
     val lastAuthError: StateFlow<String?> = _lastAuthError.asStateFlow()
 
+    private val candidateWarpEndpoints = listOf(
+        "engage.cloudflareclient.com:2408",
+        "162.159.192.1:2408",
+        "162.159.193.10:500",
+        "162.159.195.1:4500",
+        "188.114.96.3:2408",
+    )
+
     fun stateFor(accountId: String): TunnelState = _states.value[accountId] ?: TunnelState.Idle
     fun endpointFor(accountId: String): LocalProxyEndpoint? = endpoints[accountId]
     fun prepareVpnConsent() = wireGuardEngine.prepareVpnConsentIntent()
 
-    suspend fun startAndVerifyProxy(
+    suspend fun autoConnectWarp(
         accountId: String,
-        config: ResolvedTunnelConfig,
-    ): AppResult<LocalProxyEndpoint> {
+        preferredRegionCode: String,
+        requireExactRegion: Boolean = false,
+    ): AppResult<TunnelState> {
+        if (prepareVpnConsent() != null) {
+            return AppResult.Failure(AppError.Security("VPN permission consent required"))
+        }
+        updateState(accountId, TunnelState.Connecting)
+        val reg = loadOrRegisterWarp(accountId) ?: return AppResult.Failure(
+            AppError.Network("Could not register free Cloudflare WARP account"),
+        ).also { updateState(accountId, TunnelState.FailedBlocked(preferredRegionCode, null, it.error.message)) }
+
+        var lastSupported: TunnelState.VerifiedConnected? = null
+        var lastBlocked: TunnelState.FailedBlocked? = null
+        var lastTraceErr: String? = null
+
+        for (ep in candidateWarpEndpoints) {
+            val conf = reg.copy(endpoint = ep).toWgQuickConfig()
+            val up = wireGuardEngine.startFromConfigText(conf)
+            if (up is AppResult.Failure) {
+                lastTraceErr = up.error.message
+                continue
+            }
+            updateState(accountId, TunnelState.Verifying)
+            delay(1_500L)
+            when (val probe = TraceVerifier.probeThroughLocalProxy(port = 0, proxyType = Proxy.Type.DIRECT, timeoutMs = 6_000)) {
+                is AppResult.Success -> {
+                    val (trace, rttMs) = probe.value
+                    val exact = trace.countryCode.equals(preferredRegionCode, ignoreCase = true)
+                    val supported = registry.isSupportedCountry(trace.countryCode)
+                    if (exact || (!requireExactRegion && supported)) {
+                        val ok = TunnelState.VerifiedConnected(trace, rttMs)
+                        updateState(accountId, ok)
+                        return AppResult.Success(ok)
+                    }
+                    if (supported && lastSupported == null) {
+                        lastSupported = TunnelState.VerifiedConnected(trace, rttMs)
+                    }
+                    val msg = if (supported) {
+                        "WARP exited in ${trace.countryCode} (${trace.colo}), expected $preferredRegionCode"
+                    } else {
+                        "WARP exited in ${trace.countryCode} (${trace.colo}) — not a Muse-supported country on this ISP. Use a SG/US/JP proxy or WireGuard .conf."
+                    }
+                    lastBlocked = TunnelState.FailedBlocked(preferredRegionCode, trace.countryCode, msg)
+                }
+                is AppResult.Failure -> lastTraceErr = probe.error.message
+            }
+        }
+        if (lastSupported != null && !requireExactRegion) {
+            updateState(accountId, lastSupported)
+            return AppResult.Success(lastSupported)
+        }
+        val finalBlocked = lastBlocked ?: TunnelState.FailedBlocked(
+            preferredRegionCode, null, lastTraceErr ?: "WARP could not verify trace on any Cloudflare endpoint",
+        )
+        updateState(accountId, finalBlocked)
+        return AppResult.Success(finalBlocked)
+    }
+
+    suspend fun resetWarpIdentity(accountId: String) {
+        secretVault.remove("warp_reg_$accountId")
+    }
+
+    private suspend fun loadOrRegisterWarp(accountId: String): WarpRegistration? {
+        val ref = "warp_reg_$accountId"
+        val cached = (secretVault.get(ref) as? AppResult.Success)?.value
+        if (!cached.isNullOrBlank()) {
+            runCatching { json.decodeFromString<WarpRegistration>(cached) }.getOrNull()?.let { return it }
+        }
+        return when (val fresh = WarpAutoRegistrar.registerFreeAccount()) {
+            is AppResult.Success -> fresh.value.also { secretVault.put(ref, json.encodeToString(it)) }
+            is AppResult.Failure -> null
+        }
+    }
+
+    suspend fun startAndVerifyProxy(accountId: String, config: ResolvedTunnelConfig): AppResult<LocalProxyEndpoint> {
         val upstream = config.upstreamProxy ?: return AppResult.Failure(AppError.Validation("Proxy upstream missing"))
         stopAccount(accountId)
         updateState(accountId, TunnelState.Connecting)
-        val relay = LocalProxyRelay(
-            upstream = upstream,
-            requestedPort = config.preferredLocalPort,
-            onAuthFailure = { msg -> _lastAuthError.value = msg },
-        )
+        val relay = LocalProxyRelay(upstream = upstream, requestedPort = config.preferredLocalPort, onAuthFailure = { _lastAuthError.value = it })
         val ep = when (val started = relay.start()) {
             is AppResult.Success -> started.value
             is AppResult.Failure -> {
@@ -49,16 +133,9 @@ class TunnelManager @Inject constructor(
         relays[accountId] = relay
         endpoints[accountId] = ep
         updateState(accountId, TunnelState.Verifying)
-        val probe = TraceVerifier.probeThroughLocalProxy(port = ep.port)
-        return when (probe) {
+        return when (val probe = TraceVerifier.probeThroughLocalProxy(port = ep.port)) {
             is AppResult.Success -> {
-                val evaluated = FailClosedGuard.evaluate(
-                    trace = probe.value.first,
-                    targetRegionCode = config.targetRegionCode,
-                    allowAnySupported = config.allowAnySupportedRegion,
-                    registry = registry,
-                    rttMs = probe.value.second,
-                )
+                val evaluated = FailClosedGuard.evaluate(probe.value.first, config.targetRegionCode, config.allowAnySupportedRegion, registry, probe.value.second)
                 updateState(accountId, evaluated)
                 if (evaluated is TunnelState.VerifiedConnected) AppResult.Success(ep)
                 else AppResult.Failure(AppError.Network((evaluated as TunnelState.FailedBlocked).reason))
@@ -71,17 +148,13 @@ class TunnelManager @Inject constructor(
         }
     }
 
-    suspend fun startWireGuardAndVerify(
-        accountId: String,
-        confText: String,
-        targetRegionCode: String,
-        allowAnySupported: Boolean,
-    ): AppResult<TunnelState> {
+    suspend fun startWireGuardAndVerify(accountId: String, confText: String, targetRegionCode: String, allowAnySupported: Boolean): AppResult<TunnelState> {
         updateState(accountId, TunnelState.Connecting)
         return when (val up = wireGuardEngine.startFromConfigText(confText)) {
             is AppResult.Success -> {
                 updateState(accountId, TunnelState.Verifying)
-                val directTrace = TraceVerifier.probeThroughLocalProxy(port = 0, proxyType = java.net.Proxy.Type.DIRECT)
+                delay(1_500L)
+                val directTrace = TraceVerifier.probeThroughLocalProxy(port = 0, proxyType = Proxy.Type.DIRECT)
                 val next = when (directTrace) {
                     is AppResult.Success -> FailClosedGuard.evaluate(directTrace.value.first, targetRegionCode, allowAnySupported, registry, directTrace.value.second)
                     is AppResult.Failure -> TunnelState.FailedBlocked(targetRegionCode, null, directTrace.error.message)

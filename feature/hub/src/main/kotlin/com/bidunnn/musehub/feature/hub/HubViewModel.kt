@@ -38,7 +38,7 @@ data class HubUiState(
     val warmAccounts: List<AccountEntity> = emptyList(),
     val pendingByAccount: Map<String, PendingApproval> = emptyMap(),
     val pendingTotal: Int = 0,
-    val routePill: RoutePillUi = RoutePillUi("No tunnel", isVerified = false, isBlocked = false),
+    val routePill: RoutePillUi = RoutePillUi("WARP · Auto", isVerified = false, isBlocked = false),
     val folders: List<FolderEntity> = emptyList(),
     val regionPresets: List<SupportedRegion> = emptyList(),
     val showAddDialog: Boolean = false,
@@ -173,6 +173,6 @@ class HubViewModel @Inject constructor(
         if (states.any { it is TunnelState.Connecting || it is TunnelState.Verifying }) {
             return RoutePillUi("Verifying", isVerified = false, isBlocked = false)
         }
-        return RoutePillUi("No tunnel", isVerified = false, isBlocked = false)
+        return RoutePillUi("WARP · Auto", isVerified = false, isBlocked = false)
     }
 }
