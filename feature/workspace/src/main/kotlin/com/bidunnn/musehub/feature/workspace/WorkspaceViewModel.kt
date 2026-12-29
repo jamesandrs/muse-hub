@@ -12,6 +12,8 @@ import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.database.DownloadRecordEntity
 import com.bidunnn.musehub.core.database.DownloadStatsDao
 import com.bidunnn.musehub.core.webviewengine.LinkTarget
+import com.bidunnn.musehub.core.networkvpn.TunnelManager
+import com.bidunnn.musehub.core.networkvpn.TunnelState
 import com.bidunnn.musehub.core.webviewengine.WebViewPool
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -30,6 +32,7 @@ class WorkspaceViewModel @Inject constructor(
     private val accountDao: AccountDao,
     downloadStatsDao: DownloadStatsDao,
     private val webViewPool: WebViewPool,
+    private val tunnelManager: TunnelManager,
 ) : ViewModel() {
     val accounts: StateFlow<List<AccountEntity>> = accountDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -38,6 +41,7 @@ class WorkspaceViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val warmIds: StateFlow<Set<String>> = webViewPool.warmAccountIds
+    val tunnelStates: StateFlow<Map<String, TunnelState>> = tunnelManager.states
 
     private val _notice = MutableStateFlow<WorkspaceNotice?>(null)
     val notice: StateFlow<WorkspaceNotice?> = _notice.asStateFlow()
@@ -46,6 +50,10 @@ class WorkspaceViewModel @Inject constructor(
     val externalPrompt: StateFlow<ExternalLinkPrompt?> = _externalPrompt.asStateFlow()
 
     init {
+        webViewPool.shouldBlockEgress = { id ->
+            val st = tunnelManager.stateFor(id)
+            st is TunnelState.FailedBlocked || st is TunnelState.Connecting || st is TunnelState.Verifying
+        }
         webViewPool.onUrlChanged = { id, url ->
             viewModelScope.launch {
                 val current = accountDao.getById(id) ?: return@launch

@@ -2,6 +2,7 @@ package com.bidunnn.musehub.feature.hub
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bidunnn.musehub.core.common.SlotAllocator
 import com.bidunnn.musehub.core.common.SupportedRegion
 import com.bidunnn.musehub.core.common.SupportedRegionRegistry
 import com.bidunnn.musehub.core.database.AccountDao
@@ -90,7 +91,8 @@ class HubViewModel @Inject constructor(
             val id = UUID.randomUUID().toString()
             val now = System.currentTimeMillis()
             val nextOrder = uiState.value.allAccounts.size
-            val slotIndex = if (mode == IsolationMode.DEDICATED_SLOT) (nextOrder % 8) + 1 else null
+            val used = uiState.value.allAccounts.mapNotNull { it.assignedSlotIndex }
+            val slotIndex = if (mode == IsolationMode.DEDICATED_SLOT) SlotAllocator.allocateLowestUnused(used) else null
             accountDao.upsert(
                 AccountEntity(
                     id = id,

@@ -39,7 +39,8 @@ import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
 import com.bidunnn.musehub.core.ui.theme.ThemeMode
 import com.bidunnn.musehub.feature.hub.HubRoute
 import com.bidunnn.musehub.feature.more.MoreScreen
-import com.bidunnn.musehub.feature.network.NetworkPlaceholderScreen
+import com.bidunnn.musehub.feature.network.NetworkRoute
+import com.bidunnn.musehub.feature.spoof.SpoofRoute
 import com.bidunnn.musehub.feature.queue.QueuePlaceholderScreen
 import com.bidunnn.musehub.feature.workspace.WorkspaceRoute
 
@@ -48,6 +49,7 @@ private enum class TopTab(val label: String) { HUB("Hub"), QUEUE("Queue"), NETWO
 private sealed interface AppRoute {
     data class Tab(val tab: TopTab) : AppRoute
     data class Workspace(val accountId: String) : AppRoute
+    data class Spoof(val accountId: String) : AppRoute
 }
 
 @Composable
@@ -77,7 +79,7 @@ fun MuseHubAppShell(
                     onOpenNetwork = { selectTab(TopTab.NETWORK) },
                 )
                 TopTab.QUEUE -> QueuePlaceholderScreen()
-                TopTab.NETWORK -> NetworkPlaceholderScreen()
+                TopTab.NETWORK -> NetworkRoute()
                 TopTab.MORE -> MoreScreen(
                     themeMode = themeMode,
                     flagSecureEnabled = flagSecureEnabled,
@@ -92,6 +94,12 @@ fun MuseHubAppShell(
                 accountId = current.accountId,
                 onBackHome = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) else selectTab(TopTab.HUB) },
                 onSwitchAccount = { nextId -> backStack[backStack.lastIndex] = AppRoute.Workspace(nextId) },
+                onOpenSpoof = { id -> backStack.add(AppRoute.Spoof(id)) },
+                onOpenNetwork = { selectTab(TopTab.NETWORK) },
+            )
+            is AppRoute.Spoof -> SpoofRoute(
+                accountId = current.accountId,
+                onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) else selectTab(TopTab.HUB) },
             )
         }
     }

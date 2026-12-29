@@ -92,6 +92,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        webViewPool.parkAllWarm()
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         webViewPool.onTrimMemory(level)

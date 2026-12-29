@@ -1,0 +1,62 @@
+package com.bidunnn.musehub.feature.workspace
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import com.bidunnn.musehub.core.networkvpn.TunnelState
+import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
+import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
+
+@Composable
+fun FailClosedShield(
+    state: TunnelState.FailedBlocked,
+    onOpenNetwork: () -> Unit,
+    onSleepProfile: () -> Unit,
+) {
+    val colors = MuseHubTheme.colors
+    Box(Modifier.fillMaxSize().background(colors.bgCanvas).padding(20.dp), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(colors.bgSurface).border(1.dp, colors.statusDanger, RoundedCornerShape(20.dp)).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Connection paused", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary)
+            Text("Fail-Closed Guard stopped traffic before your real IP could leak (0 B leaked).", style = MuseHubTextStyles.Body, color = colors.textSecondary)
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.bgWell)) {
+                DiffRow("Expected", state.expectedRegion, colors.statusOk)
+                HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+                DiffRow("Detected", state.detectedRegion ?: "Blocked", colors.statusDanger)
+            }
+            Text(state.reason, style = MuseHubTextStyles.Meta, color = colors.statusDanger)
+            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(colors.ctaContainer).clickable(onClick = onOpenNetwork), contentAlignment = Alignment.Center) {
+                Text("Switch endpoint / region", style = MuseHubTextStyles.Control, color = colors.ctaOnContainer)
+            }
+            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onSleepProfile), contentAlignment = Alignment.Center) {
+                Text("Sleep profile & return home", style = MuseHubTextStyles.Control, color = colors.textSecondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiffRow(label: String, value: String, valueColor: androidx.compose.ui.graphics.Color) {
+    val colors = MuseHubTheme.colors
+    androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+        Text(value, style = MuseHubTextStyles.MonoData, color = valueColor)
+    }
+}

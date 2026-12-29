@@ -16,6 +16,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -26,10 +27,12 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.bidunnn.musehub.core.common.AppResult
+import com.bidunnn.musehub.core.common.SupportedRegionRegistry
 import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.database.AuthState
 import com.bidunnn.musehub.core.database.DownloadRecordEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import javax.inject.Inject
@@ -41,6 +44,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 
 @Singleton
 class WebViewPool @Inject constructor(
@@ -59,6 +63,8 @@ class WebViewPool @Inject constructor(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val entries = linkedMapOf<String, Entry>()
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val regionRegistry = SupportedRegionRegistry.loadBundled()
+    private val json = Json { ignoreUnknownKeys = true }
     private val stateDir: File get() = File(appContext.noBackupFilesDir, "webstate").also { it.mkdirs() }
 
     private val _warmAccountIds = MutableStateFlow<Set<String>>(emptySet())
@@ -71,6 +77,7 @@ class WebViewPool @Inject constructor(
     var onDownloadComplete: ((accountId: String, record: DownloadRecordEntity) -> Unit)? = null
     var onDownloadError: ((accountId: String, message: String) -> Unit)? = null
     var onFileChooser: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean)? = null
+    var shouldBlockEgress: ((accountId: String) -> Boolean)? = null
 
     @UiThread
     fun acquire(
@@ -96,6 +103,14 @@ class WebViewPool @Inject constructor(
         val profile = ProfileStore.getInstance().getOrCreateProfile(account.profileKey)
         WebViewCompat.setProfile(webView, profile.name)
 
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            val region = regionRegistry.findById(account.regionPresetId) ?: regionRegistry.allRegions().first()
+            val spoofCfg = runCatching { json.decodeFromString<SpoofConfig>(account.spoofConfigJson) }.getOrNull() ?: SpoofConfig.forRegion(region)
+            val spoofJs = SpoofScriptBuilder.build(spoofCfg, region, account.id.hashCode().toLong())
+            if (spoofJs.isNotEmpty()) {
+                WebViewCompat.addDocumentStartJavaScript(webView, spoofJs, setOf("https://muse.ai", "https://*.muse.ai"))
+            }
+        }
         // Register WebMessageListener + document-start script strictly BEFORE first loadUrl/restoreState
         BlobDownloadBridge.attachBeforeFirstLoad(
             webView = webView,
@@ -151,6 +166,11 @@ class WebViewPool @Inject constructor(
     }
 
     @UiThread
+    fun parkAllWarm() {
+        entries.keys.toList().forEach(::park)
+    }
+
+    @UiThread
     fun sleep(accountId: String) {
         val entry = entries.remove(accountId) ?: return
         saveSnapshot(accountId, entry.webView)
@@ -180,6 +200,13 @@ class WebViewPool @Inject constructor(
     private fun buildClient(accountId: String, profile: Profile): WebViewClient = object : WebViewClient() {
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             handler.cancel()
+        }
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val url = request.url.toString()
+            if (url != "about:blank" && shouldBlockEgress?.invoke(accountId) == true) {
+                return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            }
+            return null
         }
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url.toString()

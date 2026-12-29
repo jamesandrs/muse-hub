@@ -62,6 +62,7 @@ import com.bidunnn.musehub.core.database.IsolationMode
 import com.bidunnn.musehub.core.ui.components.QuotaRingAvatar
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
+import com.bidunnn.musehub.core.networkvpn.TunnelState
 import com.bidunnn.musehub.core.webviewengine.IsolationModeGuard
 
 private val WorkspacePalette = listOf(
@@ -75,6 +76,8 @@ fun WorkspaceRoute(
     accountId: String,
     onBackHome: () -> Unit,
     onSwitchAccount: (String) -> Unit,
+    onOpenSpoof: (String) -> Unit,
+    onOpenNetwork: () -> Unit,
     viewModel: WorkspaceViewModel = hiltViewModel(),
 ) {
     val colors = MuseHubTheme.colors
@@ -82,6 +85,8 @@ fun WorkspaceRoute(
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val warmIds by viewModel.warmIds.collectAsStateWithLifecycle()
+    val tunnelStates by viewModel.tunnelStates.collectAsStateWithLifecycle()
+    val tunnelState = tunnelStates[accountId]
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val externalPrompt by viewModel.externalPrompt.collectAsStateWithLifecycle()
 
@@ -200,6 +205,11 @@ fun WorkspaceRoute(
         }
 
         when {
+            tunnelState is TunnelState.FailedBlocked -> FailClosedShield(
+                state = tunnelState,
+                onOpenNetwork = onOpenNetwork,
+                onSleepProfile = { viewModel.sleep(accountId); onBackHome() },
+            )
             accountId == "split" -> WorkspaceMessageCard(
                 title = "Split 1x2 monitor",
                 body = "Concurrent isolated slots (:slot1..:slotN) activate in Milestone 3 alongside per-slot loopback proxies.",
@@ -255,6 +265,8 @@ fun WorkspaceRoute(
                     viewModel.park(account.id)
                     onBackHome()
                 },
+                onOpenSpoof = { showQuickSheet = false; onOpenSpoof(account.id) },
+                onOpenNetwork = { showQuickSheet = false; onOpenNetwork() },
             )
         }
     }
@@ -335,6 +347,8 @@ private fun QuickAccountSheetContent(
     onSwitch: (String) -> Unit,
     onSleepAndClose: () -> Unit,
     onKeepWarmHome: () -> Unit,
+    onOpenSpoof: () -> Unit,
+    onOpenNetwork: () -> Unit,
 ) {
     val colors = MuseHubTheme.colors
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -360,7 +374,12 @@ private fun QuickAccountSheetContent(
             }
         }
         HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
-        Text("Spoof, WARP region, and L0-L3 auto-approve unlock in Milestones 3-4.", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onOpenSpoof), verticalAlignment = Alignment.CenterVertically) {
+            Text("Region & device spoof", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onOpenNetwork), verticalAlignment = Alignment.CenterVertically) {
+            Text("Network & proxy / WireGuard", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+        }
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onKeepWarmHome), verticalAlignment = Alignment.CenterVertically) {
             Text("Return to Hub (keep warm)", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
         }
