@@ -37,14 +37,19 @@ fun SlimSearchBar(
 
     val state = rememberTextFieldState(initialText = query)
 
-    // Sync external query -> TextFieldState (e.g. when parent resets search)
+    // Sync external query -> TextFieldState (e.g. when parent resets search).
+    // Uses state.edit { ... } for compatibility with Compose Foundation < 1.7.0,
+    // where setTextAndPlaceCursorAtEnd() is not available.
     LaunchedEffect(query) {
         if (state.text.toString() != query) {
-            state.setTextAndPlaceCursorAtEnd(query)
+            state.edit {
+                replace(0, length, query)
+                placeCursorAtEnd()
+            }
         }
     }
 
-    // Observe TextFieldState changes -> notify parent
+    // Observe TextFieldState changes -> notify parent.
     LaunchedEffect(state) {
         snapshotFlow { state.text.toString() }
             .collect { text ->
@@ -67,7 +72,12 @@ fun SlimSearchBar(
         MuseSearchIcon(tint = colors.textTertiary, size = 15.dp)
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (state.text.isEmpty()) {
-                Text(placeholder, style = MuseHubTextStyles.Body, color = colors.textTertiary, maxLines = 1)
+                Text(
+                    text = placeholder,
+                    style = MuseHubTextStyles.Body,
+                    color = colors.textTertiary,
+                    maxLines = 1,
+                )
             }
             BasicTextField(
                 state = state,
