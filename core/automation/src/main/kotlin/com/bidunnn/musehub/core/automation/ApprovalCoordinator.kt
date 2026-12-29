@@ -27,77 +27,47 @@ class ApprovalCoordinator @Inject constructor(
 
     var onExecuteInWebView: ((accountId: String, approvalId: String, button: ButtonOption) -> Unit)? = null
     var onExpandBannerInWebView: ((accountId: String, label: String) -> Unit)? = null
+    var onRescanInWebView: ((accountId: String) -> Unit)? = null
     var onNotifyPending: ((PendingApproval) -> Unit)? = null
 
-    fun handleCardDetected(request: ApprovalRequest) {
-        if (!cooldowns.tryAcquireCard(request.approvalId, request.detectedAtMs)) return
+    fun handleCardDetected(request: ApprovalRequest, bypassCooldown: Boolean = false) {
+        if (!bypassCooldown && !cooldowns.tryAcquireCard(request.approvalId, request.detectedAtMs)) return
         scope.launch {
             val account = accountDao.getById(request.accountId) ?: return@launch
             val rules = approvalDao.getRules(request.accountId)
             when (val outcome = ApprovalPolicyEngine.evaluate(request, account.autoApproveLevel, rules)) {
                 is DecisionOutcome.AutoApprove -> {
+                    pendingStore.remove(request.approvalId)
                     val src = if (outcome.tierLabel == "AUTO_L3") ApprovalSource.AUTO_L3 else ApprovalSource.AUTO_L2
                     val decision = if (outcome.chosenButton == ButtonOption.ALLOW_ONCE) ApprovalDecision.ALLOW else ApprovalDecision.ALWAYS_ALLOW
-                    approvalDao.insertAuditIgnore(
-                        AuditEventEntity(
-                            id = UUID.randomUUID().toString(),
-                            accountId = request.accountId,
-                            approvalId = request.approvalId,
-                            category = request.category,
-                            host = request.host,
-                            summary = request.summary,
-                            source = src,
-                            decision = decision,
-                            timestampMs = request.detectedAtMs,
-                            canUndo = true,
-                        ),
-                    )
+                    approvalDao.insertAuditIgnore(AuditEventEntity(UUID.randomUUID().toString(), request.accountId, request.approvalId, request.category, request.host, request.summary, src, decision, request.detectedAtMs, canUndo = true))
                     onExecuteInWebView?.invoke(request.accountId, request.approvalId, outcome.chosenButton)
                 }
                 is DecisionOutcome.AutoDeny -> {
-                    approvalDao.insertAuditIgnore(
-                        AuditEventEntity(
-                            id = UUID.randomUUID().toString(),
-                            accountId = request.accountId,
-                            approvalId = request.approvalId,
-                            category = request.category,
-                            host = request.host,
-                            summary = outcome.reason,
-                            source = ApprovalSource.AUTO_L2,
-                            decision = ApprovalDecision.DENY,
-                            timestampMs = request.detectedAtMs,
-                            canUndo = true,
-                        ),
-                    )
+                    pendingStore.remove(request.approvalId)
+                    approvalDao.insertAuditIgnore(AuditEventEntity(UUID.randomUUID().toString(), request.accountId, request.approvalId, request.category, request.host, outcome.reason, ApprovalSource.AUTO_L2, ApprovalDecision.DENY, request.detectedAtMs, canUndo = true))
                     onExecuteInWebView?.invoke(request.accountId, request.approvalId, ButtonOption.DENY)
                 }
                 is DecisionOutcome.HardBlocked -> {
                     val pending = PendingApproval(request, account.displayName, true, outcome.reason, allowQuickActions = false)
                     pendingStore.upsert(pending)
-                    approvalDao.insertAuditIgnore(
-                        AuditEventEntity(
-                            id = UUID.randomUUID().toString(),
-                            accountId = request.accountId,
-                            approvalId = request.approvalId,
-                            category = request.category,
-                            host = request.host,
-                            summary = outcome.reason,
-                            source = ApprovalSource.HARD_BLOCKED,
-                            decision = ApprovalDecision.BLOCKED,
-                            timestampMs = request.detectedAtMs,
-                            canUndo = false,
-                        ),
-                    )
+                    approvalDao.insertAuditIgnore(AuditEventEntity(UUID.randomUUID().toString(), request.accountId, request.approvalId, request.category, request.host, outcome.reason, ApprovalSource.HARD_BLOCKED, ApprovalDecision.BLOCKED, request.detectedAtMs, canUndo = false))
                     onNotifyPending?.invoke(pending)
                 }
                 is DecisionOutcome.NotifyOnly -> {
-                    if (cooldowns.isHostSnoozed(request.accountId, request.host, request.detectedAtMs)) return@launch
+                    if (!bypassCooldown && cooldowns.isHostSnoozed(request.accountId, request.host, request.detectedAtMs)) return@launch
                     val pending = PendingApproval(request, account.displayName, false, outcome.reason, outcome.allowQuickActions)
                     pendingStore.upsert(pending)
                     onNotifyPending?.invoke(pending)
                 }
             }
         }
+    }
+
+    fun reevaluatePendingForAccount(accountId: String) {
+        val current = pendingStore.items.value.filter { it.request.accountId == accountId && !it.isHardBlocked }
+        current.forEach { handleCardDetected(it.request, bypassCooldown = true) }
+        onRescanInWebView?.invoke(accountId)
     }
 
     fun handleBannerDetected(accountId: String, label: String) {
@@ -109,10 +79,7 @@ class ApprovalCoordinator @Inject constructor(
     fun resolveManually(approvalId: String, decision: ApprovalDecision) {
         val pending = pendingStore.find(approvalId) ?: return
         val req = pending.request
-        // Structural guard: NEVER allow one-tap Allow / AlwaysAllow on hard-blocked cards
-        if (pending.isHardBlocked && (decision == ApprovalDecision.ALLOW || decision == ApprovalDecision.ALWAYS_ALLOW)) {
-            return
-        }
+        if (pending.isHardBlocked && (decision == ApprovalDecision.ALLOW || decision == ApprovalDecision.ALWAYS_ALLOW)) return
         val button = when (decision) {
             ApprovalDecision.ALLOW -> ButtonOption.ALLOW_ONCE
             ApprovalDecision.ALWAYS_ALLOW -> if (ButtonOption.ALWAYS_ALLOW in req.availableButtons) ButtonOption.ALWAYS_ALLOW else ButtonOption.ALLOW_ONCE
@@ -122,35 +89,13 @@ class ApprovalCoordinator @Inject constructor(
         scope.launch {
             if (decision == ApprovalDecision.ALWAYS_ALLOW) {
                 when (val host = ApprovalRuleValidator.normalizeAndValidate(req.category, req.host)) {
-                    is AppResult.Success -> approvalDao.upsertRule(
-                        ApprovalRuleEntity(
-                            id = UUID.randomUUID().toString(),
-                            accountId = req.accountId,
-                            category = req.category,
-                            hostPattern = host.value,
-                            decision = ApprovalDecision.ALWAYS_ALLOW,
-                            createdAtMs = System.currentTimeMillis(),
-                        ),
-                    )
+                    is AppResult.Success -> approvalDao.upsertRule(ApprovalRuleEntity(UUID.randomUUID().toString(), req.accountId, req.category, host.value, decision = ApprovalDecision.ALWAYS_ALLOW, createdAtMs = System.currentTimeMillis()))
                     is AppResult.Failure -> Unit
                 }
             } else if (decision == ApprovalDecision.DENY) {
                 cooldowns.snoozeHost(req.accountId, req.host)
             }
-            approvalDao.insertAuditIgnore(
-                AuditEventEntity(
-                    id = UUID.randomUUID().toString(),
-                    accountId = req.accountId,
-                    approvalId = req.approvalId,
-                    category = req.category,
-                    host = req.host,
-                    summary = req.summary,
-                    source = ApprovalSource.MANUAL,
-                    decision = decision,
-                    timestampMs = System.currentTimeMillis(),
-                    canUndo = decision == ApprovalDecision.ALWAYS_ALLOW,
-                ),
-            )
+            approvalDao.insertAuditIgnore(AuditEventEntity(UUID.randomUUID().toString(), req.accountId, req.approvalId, req.category, req.host, req.summary, ApprovalSource.MANUAL, decision, System.currentTimeMillis(), canUndo = decision == ApprovalDecision.ALWAYS_ALLOW))
             onExecuteInWebView?.invoke(req.accountId, req.approvalId, button)
         }
     }
@@ -159,8 +104,7 @@ class ApprovalCoordinator @Inject constructor(
         scope.launch {
             approvalDao.markAuditUndone(event.id)
             val rules = approvalDao.getRules(event.accountId)
-            rules.filter { it.category == event.category && it.hostPattern == event.host.lowercase() }
-                .forEach { approvalDao.deleteRule(it.id) }
+            rules.filter { it.category == event.category && it.hostPattern == event.host.lowercase() }.forEach { approvalDao.deleteRule(it.id) }
         }
     }
 }

@@ -7,6 +7,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bidunnn.musehub.core.automation.ApprovalCoordinator
 import com.bidunnn.musehub.core.common.AppResult
 import com.bidunnn.musehub.core.database.AccountDao
 import com.bidunnn.musehub.core.database.AccountEntity
@@ -43,6 +44,7 @@ class WorkspaceViewModel @Inject constructor(
     vaultDao: VaultDao,
     private val webViewPool: WebViewPool,
     private val tunnelManager: TunnelManager,
+    private val approvalCoordinator: ApprovalCoordinator,
 ) : ViewModel() {
     val accounts: StateFlow<List<AccountEntity>> = accountDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -102,8 +104,18 @@ class WorkspaceViewModel @Inject constructor(
     fun goHome(accountId: String) { webViewPool.clearSnapshotAndGoHome(accountId) }
     fun park(accountId: String) { webViewPool.park(accountId) }
     fun sleep(accountId: String) { webViewPool.sleep(accountId); viewModelScope.launch { accountDao.setSleeping(accountId, true) } }
-    fun setAutoApproveLevel(account: AccountEntity, level: AutoApproveLevel) { viewModelScope.launch { accountDao.upsert(account.copy(autoApproveLevel = level)) } }
-    fun setWatched(account: AccountEntity, watched: Boolean) { viewModelScope.launch { accountDao.setWatched(account.id, watched) } }
+    fun setAutoApproveLevel(account: AccountEntity, level: AutoApproveLevel) {
+        viewModelScope.launch {
+            accountDao.upsert(account.copy(autoApproveLevel = level))
+            approvalCoordinator.reevaluatePendingForAccount(account.id)
+        }
+    }
+    fun setWatched(account: AccountEntity, watched: Boolean) {
+        viewModelScope.launch {
+            accountDao.setWatched(account.id, watched)
+            if (watched) webViewPool.rescanApprovals(account.id)
+        }
+    }
     fun dismissNotice() { _notice.value = null }
     fun dismissExternalPrompt() { _externalPrompt.value = null }
 

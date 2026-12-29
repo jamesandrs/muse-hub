@@ -24,6 +24,7 @@ data class TeamSkillPack(val version: Int = 1, val items: List<ImportedSkill> = 
 object SkillImportParser {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val slugClean = Regex("""[^a-z0-9]+""")
+    private val frontmatterName = Regex("""(?im)^name\s*:\s*(.+)$""")
 
     fun normalizeSlug(raw: String): String {
         val cleaned = raw.trim().lowercase().removePrefix("/").replace(slugClean, "-").trim(45.toChar())
@@ -46,33 +47,27 @@ object SkillImportParser {
     }
 
     private fun parsePlainText(filename: String, content: String, format: SkillFormat): ImportedSkill {
-        val firstHeading = content.lineSequence()
-            .map { it.trim() }
-            .firstOrNull { it.startsWith("#") }
-            ?.trimStart(35.toChar())
-            ?.trim()
+        var body = content.trim()
+        var fmTitle: String? = null
+        if (body.startsWith("---")) {
+            val endIdx = body.indexOf("\n---", startIndex = 3)
+            if (endIdx > 0) {
+                val header = body.substring(3, endIdx)
+                fmTitle = frontmatterName.find(header)?.groupValues?.get(1)?.trim()?.trim(34.toChar(), 39.toChar())
+                body = body.substring(endIdx + 4).trim()
+            }
+        }
+        val firstHeading = body.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("#") }?.trimStart(35.toChar())?.trim()
         val fallbackTitle = filename.substringBeforeLast(".").ifBlank { "Imported skill" }
-        val title = firstHeading?.takeIf { it.isNotBlank() } ?: fallbackTitle
-        return ImportedSkill(
-            title = title.take(64),
-            slashCommand = normalizeSlug(title),
-            body = SecretRedactor.redact(content.trim()),
-            kind = SkillKind.SKILL,
-            format = format,
-        )
+        val title = fmTitle?.takeIf { it.isNotBlank() } ?: firstHeading?.takeIf { it.isNotBlank() } ?: fallbackTitle
+        return ImportedSkill(title.take(64), normalizeSlug(title), SecretRedactor.redact(body), SkillKind.SKILL, format)
     }
 
     private fun parseJsonPack(content: String): AppResult<List<ImportedSkill>> = try {
         val pack = json.decodeFromString<TeamSkillPack>(content)
-        val sanitized = pack.items
-            .filter { it.title.isNotBlank() && it.body.isNotBlank() }
-            .map {
-                it.copy(
-                    title = it.title.trim().take(64),
-                    slashCommand = normalizeSlug(it.slashCommand.ifBlank { it.title }),
-                    body = SecretRedactor.redact(it.body.trim()),
-                )
-            }
+        val sanitized = pack.items.filter { it.title.isNotBlank() && it.body.isNotBlank() }.map {
+            it.copy(title = it.title.trim().take(64), slashCommand = normalizeSlug(it.slashCommand.ifBlank { it.title }), body = SecretRedactor.redact(it.body.trim()))
+        }
         if (sanitized.isEmpty()) AppResult.Failure(AppError.Validation("No valid skills found in JSON"))
         else AppResult.Success(sanitized)
     } catch (_: Exception) {

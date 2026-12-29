@@ -17,3 +17,6 @@
 
 # AndroidX WebKit WebMessageListener callbacks
 -keep class androidx.webkit.** { *; }
+
+# Bouncy Castle (pure-Java Argon2id for desktop .mwb import)
+-dontwarn org.bouncycastle.**

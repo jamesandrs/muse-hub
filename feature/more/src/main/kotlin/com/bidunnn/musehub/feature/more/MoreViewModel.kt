@@ -59,6 +59,21 @@ class MoreViewModel @Inject constructor(
         }
     }
 
+    fun importMwb(uri: Uri, passphrase: String, includeCookies: Boolean) {
+        viewModelScope.launch {
+            _busy.value = true
+            val res = backupService.importMwbFromUri(uri, passphrase.toCharArray(), includeCookies)
+            _busy.value = false
+            _notice.value = when (res) {
+                is AppResult.Success -> {
+                    val s = res.value
+                    "Imported ${s.accountsAdded} account(s), ${s.groupsAdded} group(s), ${s.entriesAdded} skill/prompt(s) (${s.format.name})"
+                }
+                is AppResult.Failure -> res.error.message
+            }
+        }
+    }
+
     fun importBackup(uri: Uri, passphrase: String, mode: RestoreMode) {
         viewModelScope.launch {
             _busy.value = true

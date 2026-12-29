@@ -25,9 +25,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
+import java.util.UUID
 import kotlinx.serialization.json.Json
 
 data class RestoreSummary(val accountsAdded: Int, val rulesAdded: Int, val droppedBlockedRules: Int, val scope: BackupScope)
+data class MwbImportSummary(val format: MwbFormat, val accountsAdded: Int, val groupsAdded: Int, val entriesAdded: Int, val cookiesImported: Int)
 
 @Singleton
 class BackupService @Inject constructor(
@@ -118,6 +120,66 @@ class BackupService @Inject constructor(
             restoreCookiesOnMain(payload.cookiesByProfileKey)
         }
         AppResult.Success(RestoreSummary(plan.accountsToUpsert.size, plan.rulesToUpsert.size, plan.droppedBlockedRules, decoded.scope))
+    }
+
+    suspend fun importMwbFromUri(
+        uri: Uri,
+        passphrase: CharArray,
+        includeCookies: Boolean = false,
+    ): AppResult<MwbImportSummary> = withContext(Dispatchers.Default) {
+        val bytes = withContext(Dispatchers.IO) {
+            try { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } } catch (_: Exception) { null }
+        } ?: return@withContext AppResult.Failure(AppError.Io("Unable to read .mwb file"))
+        val archive = when (val opened = MwbImporter.open(bytes, passphrase)) {
+            is AppResult.Success -> opened.value
+            is AppResult.Failure -> return@withContext opened
+        }
+        val existingAccounts = database.accountDao().getAll()
+        val usedNames = existingAccounts.map { it.displayName.lowercase() }.toMutableSet()
+        val existingFolders = database.folderDao().observeAll().first()
+        val usedFolders = existingFolders.map { it.name.lowercase() }.toMutableSet()
+        val existingVault = database.vaultDao().observeAll().first().map { it.kind to it.title.lowercase() }.toMutableSet()
+        val now = System.currentTimeMillis()
+        var nextOrder = existingAccounts.size
+        val cookiesToRestore = linkedMapOf<String, String>()
+        var addedAccounts = 0
+        var addedGroups = 0
+        var addedEntries = 0
+        withContext(Dispatchers.IO) {
+            database.withTransaction {
+                val folderByName = linkedMapOf<String, String>()
+                for (g in archive.groups) {
+                    if (usedFolders.add(g.name.lowercase())) {
+                        val fid = UUID.randomUUID().toString()
+                        database.folderDao().upsert(FolderEntity(fid, g.name, folderByName.size))
+                        folderByName[g.name] = fid
+                        addedGroups++
+                    }
+                }
+                for (a in archive.accounts) {
+                    if (!usedNames.add(a.name.lowercase())) continue
+                    val id = UUID.randomUUID().toString()
+                    val profileKey = "mh_${id.take(12)}"
+                    val matchedFolder = archive.groups.firstOrNull { a.name in it.memberNames }?.let { folderByName[it.name] }
+                    database.accountDao().upsert(AccountEntity(id = id, displayName = a.name, folderId = matchedFolder, sortOrder = nextOrder++, profileKey = profileKey, isPinnedKeepAlive = a.pinned, createdAtMs = now))
+                    addedAccounts++
+                    if (includeCookies && a.sourceId != null) {
+                        val list = archive.cookiesByAccountId[a.sourceId].orEmpty()
+                        if (list.isNotEmpty()) {
+                            cookiesToRestore[profileKey] = list.joinToString("; ") { "${it.name}=${it.value}" }
+                        }
+                    }
+                }
+                for (e in archive.entries) {
+                    if (!existingVault.add(e.kind to e.name.lowercase())) continue
+                    val slug = "/" + e.name.trim().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim(45.toChar()).ifBlank { "skill" }.take(24)
+                    database.vaultDao().upsert(SkillPromptEntity(UUID.randomUUID().toString(), e.kind, e.name, slug, com.bidunnn.musehub.core.database.SkillFormat.MD, e.body, "[]", false, now))
+                    addedEntries++
+                }
+            }
+        }
+        if (cookiesToRestore.isNotEmpty()) restoreCookiesOnMain(cookiesToRestore)
+        AppResult.Success(MwbImportSummary(archive.format, addedAccounts, addedGroups, addedEntries, cookiesToRestore.size))
     }
 
     private suspend fun buildPayload(scope: BackupScope, singleAccountId: String?, includeCookies: Boolean): BackupPayload {

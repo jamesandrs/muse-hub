@@ -195,6 +195,7 @@ class MainActivity : ComponentActivity() {
         webViewPool.onApprovalBanner = { id, label -> approvalCoordinator.handleBannerDetected(id, label) }
         approvalCoordinator.onExecuteInWebView = { id, apId, btn -> webViewPool.executeApprovalDecision(id, apId, btn) }
         approvalCoordinator.onExpandBannerInWebView = { id, label -> webViewPool.expandApprovalBanner(id, label) }
+        approvalCoordinator.onRescanInWebView = { id -> webViewPool.rescanApprovals(id) }
         approvalCoordinator.onNotifyPending = { item -> notifications.showPendingApproval(item, hidePreviews = hidePreviewsFlag) }
     }
 

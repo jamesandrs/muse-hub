@@ -1,6 +1,9 @@
 package com.bidunnn.musehub.feature.network
 
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bidunnn.musehub.core.common.AppResult
@@ -18,16 +21,20 @@ import com.bidunnn.musehub.core.networkvpn.TunnelManager
 import com.bidunnn.musehub.core.networkvpn.TunnelState
 import com.bidunnn.musehub.core.security.SecretVault
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @HiltViewModel
 class NetworkViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val accountDao: AccountDao,
     private val tunnelDao: TunnelDao,
     private val secretVault: SecretVault,
@@ -46,6 +53,9 @@ class NetworkViewModel @Inject constructor(
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()
 
+    private val _pickedConfName = MutableStateFlow<String?>(null)
+    val pickedConfName: StateFlow<String?> = _pickedConfName.asStateFlow()
+
     private val _openLocalPorts = MutableStateFlow<List<Int>>(emptyList())
     val openLocalPorts: StateFlow<List<Int>> = _openLocalPorts.asStateFlow()
 
@@ -59,10 +69,12 @@ class NetworkViewModel @Inject constructor(
         _allowAnySupported.value = v
         viewModelScope.launch { configs.value.forEach { tunnelDao.upsert(it.copy(allowAnySupportedRegion = v)) } }
     }
+
     fun setKillSwitch(v: Boolean) {
         _killSwitch.value = v
         viewModelScope.launch { configs.value.forEach { tunnelDao.upsert(it.copy(killSwitchEnabled = v)) } }
     }
+
     fun clearNotice() { _notice.value = null }
     fun prepareVpnConsent(): Intent? = tunnelManager.prepareVpnConsent()
 
@@ -74,92 +86,33 @@ class NetworkViewModel @Inject constructor(
         }
     }
 
-    fun connectProxy(account: AccountEntity, rawProxy: String) {
+    fun importWireGuardConfFile(account: AccountEntity, uri: Uri) {
         viewModelScope.launch {
-            val parsed = when (val p = ProxyUriParser.parse(rawProxy)) {
-                is AppResult.Success -> p.value
-                is AppResult.Failure -> { _notice.value = p.error.message; return@launch }
+            val read = withContext(Dispatchers.IO) {
+                try {
+                    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                        if (it.moveToFirst()) it.getString(0) else null
+                    } ?: "wireguard.conf"
+                    val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    if (text == null) null else name to text
+                } catch (_: Exception) { null }
             }
-            val secretRef = "proxy_${account.id}"
-            if (!parsed.password.isNullOrEmpty() || !parsed.username.isNullOrEmpty()) {
-                secretVault.put(secretRef, "${parsed.username.orEmpty()}:${parsed.password.orEmpty()}")
+            if (read == null) { _notice.value = "Unable to read .conf file"; return@launch }
+            val (name, confText) = read
+            if (!confText.contains("[Interface]") || !confText.contains("[Peer]")) {
+                _notice.value = "Invalid WireGuard file: missing [Interface] or [Peer]"
+                return@launch
             }
-            val targetCountry = registry.findById(account.regionPresetId)?.countryCode ?: "SG"
-            val port = account.assignedSlotIndex?.let { SlotAllocator.portForSlot(it) } ?: 0
-            val cfgId = "tun_${account.id}"
-            tunnelDao.upsert(
-                TunnelConfigEntity(
-                    id = cfgId,
-                    accountId = account.id,
-                    kind = parsed.kind,
-                    targetRegionCode = targetCountry,
-                    allowAnySupportedRegion = _allowAnySupported.value,
-                    killSwitchEnabled = _killSwitch.value,
-                    host = parsed.host,
-                    port = parsed.port,
-                    secretRef = secretRef,
-                ),
-            )
-            val res = tunnelManager.startAndVerifyProxy(
-                accountId = account.id,
-                config = ResolvedTunnelConfig(
-                    configId = cfgId,
-                    accountId = account.id,
-                    kind = parsed.kind,
-                    targetRegionCode = targetCountry,
-                    allowAnySupportedRegion = _allowAnySupported.value,
-                    killSwitchEnabled = _killSwitch.value,
-                    preferredLocalPort = port,
-                    upstreamProxy = parsed,
-                ),
-            )
-            _notice.value = when (res) {
-                is AppResult.Success -> "Verified ${parsed.toRedactedString()} -> ${res.value.proxyRule}"
-                is AppResult.Failure -> res.error.message
-            }
+            _pickedConfName.value = name
+            connectWireGuard(account, confText)
         }
     }
-
-    fun connectWireGuard(account: AccountEntity, confText: String) {
-        if (confText.isBlank()) { _notice.value = "Paste a WireGuard .conf first"; return }
-        viewModelScope.launch {
-            val secretRef = "wg_${account.id}"
-            secretVault.put(secretRef, confText)
-            val targetCountry = registry.findById(account.regionPresetId)?.countryCode ?: "SG"
-            val cfgId = "tun_${account.id}"
-            tunnelDao.upsert(
-                TunnelConfigEntity(
-                    id = cfgId,
-                    accountId = account.id,
-                    kind = TunnelKind.WIREGUARD,
-                    targetRegionCode = targetCountry,
-                    allowAnySupportedRegion = _allowAnySupported.value,
-                    killSwitchEnabled = _killSwitch.value,
-                    secretRef = secretRef,
-                ),
-            )
-            val res = tunnelManager.startWireGuardAndVerify(account.id, confText, targetCountry, _allowAnySupported.value)
-            _notice.value = when (res) {
-                is AppResult.Success -> when (val s = res.value) {
-                    is TunnelState.VerifiedConnected -> "WireGuard verified: ${s.trace.countryCode} (${s.rttMs} ms)"
-                    is TunnelState.FailedBlocked -> s.reason
-                    else -> "WireGuard updating"
-                }
-                is AppResult.Failure -> res.error.message
-            }
-        }
-    }
-
 
     fun connectAutoWarp(account: AccountEntity) {
         viewModelScope.launch {
             _notice.value = "Registering/connecting Cloudflare WARP & checking endpoints..."
             val targetCountry = registry.findById(account.regionPresetId)?.countryCode ?: "SG"
-            val res = tunnelManager.autoConnectWarp(
-                accountId = account.id,
-                preferredRegionCode = targetCountry,
-                requireExactRegion = false,
-            )
+            val res = tunnelManager.autoConnectWarp(account.id, targetCountry, requireExactRegion = false)
             _notice.value = when (res) {
                 is AppResult.Success -> when (val st = res.value) {
                     is TunnelState.VerifiedConnected -> {
@@ -181,6 +134,54 @@ class NetworkViewModel @Inject constructor(
         viewModelScope.launch {
             tunnelManager.resetWarpIdentity(account.id)
             _notice.value = "WARP identity reset for ${account.displayName} — tap Auto-connect WARP for a fresh key"
+        }
+    }
+
+    fun connectProxy(account: AccountEntity, rawProxy: String) {
+        viewModelScope.launch {
+            val parsed = when (val p = ProxyUriParser.parse(rawProxy)) {
+                is AppResult.Success -> p.value
+                is AppResult.Failure -> { _notice.value = p.error.message; return@launch }
+            }
+            val secretRef = "proxy_${account.id}"
+            if (!parsed.password.isNullOrEmpty() || !parsed.username.isNullOrEmpty()) {
+                secretVault.put(secretRef, "${parsed.username.orEmpty()}:${parsed.password.orEmpty()}")
+            }
+            val targetCountry = registry.findById(account.regionPresetId)?.countryCode ?: "SG"
+            val port = account.assignedSlotIndex?.let { SlotAllocator.portForSlot(it) } ?: 0
+            val cfgId = "tun_${account.id}"
+            tunnelDao.upsert(TunnelConfigEntity(cfgId, account.id, parsed.kind, targetCountry, _allowAnySupported.value, _killSwitch.value, parsed.host, parsed.port, secretRef = secretRef))
+            val res = tunnelManager.startAndVerifyProxy(account.id, ResolvedTunnelConfig(cfgId, account.id, parsed.kind, targetCountry, _allowAnySupported.value, _killSwitch.value, port, upstreamProxy = parsed))
+            _notice.value = when (res) {
+                is AppResult.Success -> "Verified ${parsed.toRedactedString()} -> ${res.value.proxyRule}"
+                is AppResult.Failure -> res.error.message
+            }
+        }
+    }
+
+    fun connectWireGuard(account: AccountEntity, confText: String) {
+        if (confText.isBlank()) { _notice.value = "Pick a WireGuard .conf file first"; return }
+        viewModelScope.launch {
+            val secretRef = "wg_${account.id}"
+            secretVault.put(secretRef, confText)
+            val targetCountry = registry.findById(account.regionPresetId)?.countryCode ?: "SG"
+            val cfgId = "tun_${account.id}"
+            tunnelDao.upsert(TunnelConfigEntity(cfgId, account.id, TunnelKind.WIREGUARD, targetCountry, _allowAnySupported.value, _killSwitch.value, secretRef = secretRef))
+            val res = tunnelManager.startWireGuardAndVerify(account.id, confText, targetCountry, _allowAnySupported.value)
+            _notice.value = when (res) {
+                is AppResult.Success -> when (val s = res.value) {
+                    is TunnelState.VerifiedConnected -> {
+                        val matchedPreset = registry.findByCountryCode(s.trace.countryCode).firstOrNull()
+                        if (matchedPreset != null && matchedPreset.id != account.regionPresetId) {
+                            accountDao.upsert(account.copy(regionPresetId = matchedPreset.id))
+                        }
+                        "WireGuard verified: ${s.trace.countryCode} (${s.rttMs} ms) · Spoof aligned"
+                    }
+                    is TunnelState.FailedBlocked -> s.reason
+                    else -> "WireGuard updating"
+                }
+                is AppResult.Failure -> res.error.message
+            }
         }
     }
 

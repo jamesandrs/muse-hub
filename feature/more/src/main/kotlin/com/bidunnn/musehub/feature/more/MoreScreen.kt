@@ -44,7 +44,7 @@ import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
 import com.bidunnn.musehub.core.ui.theme.ThemeMode
 
-private enum class BackupOp { EXPORT_APP, EXPORT_PROFILE, IMPORT }
+private enum class BackupOp { EXPORT_APP, EXPORT_PROFILE, IMPORT, IMPORT_MWB }
 
 @Composable
 fun MoreRoute(
@@ -83,6 +83,9 @@ fun MoreRoute(
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) pendingOp = BackupOp.IMPORT to uri
+    }
+    val importMwbLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) pendingOp = BackupOp.IMPORT_MWB to uri
     }
 
     LazyColumn(
@@ -124,6 +127,8 @@ fun MoreRoute(
                 MoreNavRow("Export single profile", "Pick 1 account to clone or migrate", onClick = { if (accounts.isNotEmpty()) showProfilePicker = true })
                 HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
                 MoreNavRow("Import .mhbak backup", "Mode: ${restoreMode.name.lowercase().replaceFirstChar(Char::uppercase)}", onClick = { importLauncher.launch(arrayOf("*/*")) })
+                HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+                MoreNavRow("Import .mwb (muse-workspace)", "Supports Android & Desktop .mwb", onClick = { importMwbLauncher.launch(arrayOf("*/*")) })
                 HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
                 MoreSwitchRow("Replace on restore (off = Merge)", "Merge safely skips duplicates", restoreMode == RestoreMode.REPLACE) { rep -> restoreMode = if (rep) RestoreMode.REPLACE else RestoreMode.MERGE }
                 HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
@@ -189,7 +194,7 @@ fun MoreRoute(
         AlertDialog(
             onDismissRequest = { pendingOp = null },
             containerColor = colors.bgSurface,
-            title = { Text(if (op == BackupOp.IMPORT) "Decrypt .mhbak" else "Encrypt .mhbak", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary) },
+            title = { Text(when (op) { BackupOp.IMPORT -> "Decrypt .mhbak"; BackupOp.IMPORT_MWB -> "Decrypt muse-workspace .mwb"; else -> "Encrypt .mhbak" }, style = MuseHubTextStyles.SubTitle, color = colors.textPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -200,7 +205,7 @@ fun MoreRoute(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Text("PBKDF2-SHA256 (600,000 rounds) + AES-256-GCM. Passphrase is never stored.", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+                    Text("Auto-detects .mhbak, Android MUSE-ANDROID-1, or Desktop MWB1 (Argon2id). Passphrase is never stored.", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
                 }
             },
             confirmButton = {
@@ -211,6 +216,7 @@ fun MoreRoute(
                             BackupOp.EXPORT_APP -> viewModel.exportBackup(uri, pw, BackupScope.APP, null, includeCookies)
                             BackupOp.EXPORT_PROFILE -> viewModel.exportBackup(uri, pw, BackupScope.PROFILE, exportAccountId ?: accounts.firstOrNull()?.id, includeCookies)
                             BackupOp.IMPORT -> viewModel.importBackup(uri, pw, restoreMode)
+                            BackupOp.IMPORT_MWB -> viewModel.importMwb(uri, pw, includeCookies)
                         }
                     },
                     enabled = passphrase.isNotBlank(),

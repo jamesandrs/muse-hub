@@ -68,4 +68,15 @@ object ApprovalBridge {
         val btnJs = json.encodeToString(button.name)
         webView.evaluateJavascript("window.__mhExecuteApproval && window.__mhExecuteApproval($idJs,$btnJs);", null)
     }
+
+    @UiThread
+    fun rescan(webView: WebView) {
+        webView.evaluateJavascript("window.__mhRescan && window.__mhRescan();", null)
+    }
+
+    @UiThread
+    fun expandBanner(webView: WebView, label: String) {
+        val lblJs = json.encodeToString(label)
+        webView.evaluateJavascript("window.__mhExpandBanner && window.__mhExpandBanner($lblJs);", null)
+    }
 }

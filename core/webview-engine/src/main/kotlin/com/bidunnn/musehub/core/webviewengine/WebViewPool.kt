@@ -232,16 +232,17 @@ class WebViewPool @Inject constructor(
 
     @UiThread
     fun executeApprovalDecision(accountId: String, approvalId: String, button: ButtonOption) {
-        val entry = entries[accountId] ?: return
-        mainHandler.post { ApprovalBridge.executeDecision(entry.webView, approvalId, button) }
+        mainHandler.post { entries[accountId]?.let { ApprovalBridge.executeDecision(it.webView, approvalId, button) } }
+    }
+
+    @UiThread
+    fun rescanApprovals(accountId: String) {
+        mainHandler.post { entries[accountId]?.let { ApprovalBridge.rescan(it.webView) } }
     }
 
     @UiThread
     fun expandApprovalBanner(accountId: String, label: String) {
-        val entry = entries[accountId] ?: return
-        val safe = if (label == "Approvals") "Approvals" else "Review"
-        val js = """(function(){var bs=document.querySelectorAll("button,[role=button]");for(var i=0;i<bs.length;i++){if((bs[i].innerText||"").trim()==="$safe"){bs[i].click();return true;}}return false;})();"""
-        mainHandler.post { entry.webView.evaluateJavascript(js, null) }
+        mainHandler.post { entries[accountId]?.let { ApprovalBridge.expandBanner(it.webView, label) } }
     }
 
     @UiThread
@@ -343,6 +344,7 @@ class WebViewPool @Inject constructor(
             if (url.startsWith("https://muse.ai")) onUrlChanged?.invoke(accountId, url)
             val cookies = profile.cookieManager.getCookie("https://muse.ai")
             onAuthState?.invoke(accountId, CookieAuthProbe.evaluateCookieHeader(cookies))
+            if (url.startsWith("https://muse.ai")) ApprovalBridge.rescan(view)
         }
     }
 
