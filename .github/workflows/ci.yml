@@ -30,16 +30,31 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK 37.0
+      - name: Set up Android SDK 37.2
         uses: android-actions/setup-android@v4
         with:
           packages: "platform-tools platforms;android-37.2 build-tools;37.0.0"
 
-      - name: Link android-37.2 alias if needed
+      - name: Ensure API 37.2 platform is available to AGP
         run: |
-          if [ -d "$ANDROID_HOME/platforms/android-37.2" ] && [ ! -e "$ANDROID_HOME/platforms/android-37.2" ]; then
-            ln -s "$ANDROID_HOME/platforms/android-37.2" "$ANDROID_HOME/platforms/android-37.2"
+          set -euo pipefail
+          PLATFORMS_DIR="$ANDROID_HOME/platforms"
+          echo "Installed platforms:"
+          ls -la "$PLATFORMS_DIR"
+
+          if [ ! -d "$PLATFORMS_DIR/android-37.2" ]; then
+            # Some sdkmanager builds install minor versions under the base name.
+            if [ -d "$PLATFORMS_DIR/android-37" ]; then
+              echo "Creating symlink android-37.2 -> android-37"
+              ln -s android-37 "$PLATFORMS_DIR/android-37.2"
+            else
+              echo "::error::No API 37 platform installed (expected android-37.2 or android-37)"
+              exit 1
+            fi
           fi
+
+          echo "Platform 37.2 source.properties:"
+          cat "$PLATFORMS_DIR/android-37.2/source.properties"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
