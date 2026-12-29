@@ -40,6 +40,12 @@ jobs:
           cache-provider: basic
           validate-wrappers: true
 
+      - name: Ensure Android SDK 37.0 platform & build-tools
+        run: |
+          SDKM="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-37.0" "build-tools;37.0.0"
+
       - name: Make gradlew executable
         run: chmod +x gradlew
 

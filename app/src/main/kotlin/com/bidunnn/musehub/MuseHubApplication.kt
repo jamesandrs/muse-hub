@@ -2,6 +2,7 @@ package com.bidunnn.musehub
 
 import android.app.Application
 import androidx.webkit.ProcessGlobalConfig
+import androidx.webkit.WebViewFeature
 import dagger.hilt.android.HiltAndroidApp
 
 @HiltAndroidApp
@@ -16,7 +17,8 @@ class MuseHubApplication : Application() {
         val suffixIndex = proc.indexOf(":slot")
         if (suffixIndex < 0) return
         val suffix = proc.substring(suffixIndex + 1)
-        if (suffix.matches(Regex("slot[1-8]"))) {
+        if (!suffix.matches(Regex("slot[1-8]"))) return
+        if (WebViewFeature.isStartupFeatureSupported(this, WebViewFeature.STARTUP_FEATURE_SET_DATA_DIRECTORY_SUFFIX)) {
             val config = ProcessGlobalConfig().setDataDirectorySuffix(this, suffix)
             ProcessGlobalConfig.apply(config)
         }

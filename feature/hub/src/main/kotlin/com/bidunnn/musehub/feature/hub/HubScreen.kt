@@ -119,6 +119,28 @@ fun HubRoute(
                 FilterChipPill("Sleep", state.filter == HubFilter.Sleeping) { viewModel.onFilterChange(HubFilter.Sleeping) }
             }
         }
+        state.notice?.let { msg ->
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.bgSurface)
+                        .border(1.dp, colors.borderStrong, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(msg, style = MuseHubTextStyles.Meta, color = colors.textPrimary, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Dismiss",
+                        style = MuseHubTextStyles.Control,
+                        color = colors.textSecondary,
+                        modifier = Modifier.clickable(onClick = viewModel::clearNotice).padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
         if (state.visibleAccounts.isEmpty()) {
             item {
                 Column(
@@ -175,7 +197,7 @@ fun HubRoute(
                         }
                         AccountRow(
                             account = acc,
-                            tint = AvatarPalette[(acc.sortOrder) % AvatarPalette.size],
+                            tint = AvatarPalette[Math.floorMod(acc.sortOrder, AvatarPalette.size)],
                             onOpen = { onOpenAccount(acc.id) },
                             onToggleSleep = { viewModel.toggleSleep(acc) },
                         )

@@ -44,12 +44,12 @@ class HubViewModel @Inject constructor(
     private val notice = MutableStateFlow<String?>(null)
 
     val uiState: StateFlow<HubUiState> = combine(
-        accountDao.observeAll(),
-        folderDao.observeAll(),
+        combine(accountDao.observeAll(), folderDao.observeAll(), ::Pair),
         query,
         filter,
         showAdd,
-    ) { accounts, folders, q, f, addOpen ->
+        notice,
+    ) { (accounts, folders), q, f, addOpen, msg ->
         HubUiState(
             query = q,
             filter = f,
@@ -58,7 +58,7 @@ class HubViewModel @Inject constructor(
             folders = folders,
             regionPresets = registry.allRegions(),
             showAddDialog = addOpen,
-            notice = notice.value,
+            notice = msg,
         )
     }.stateIn(
         scope = viewModelScope,
