@@ -1,5 +1,6 @@
 package com.bidunnn.musehub.core.webviewengine
 
+import com.bidunnn.musehub.core.common.AppResult
 import com.bidunnn.musehub.core.database.IsolationMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,11 +28,22 @@ class PoolAndIsolationTests {
         assertTrue(IsolationModeGuard.canOpenInSharedPool(IsolationMode.SHARED_POOL))
         assertFalse(IsolationModeGuard.canOpenInSharedPool(IsolationMode.DEDICATED_SLOT))
     }
-    @Test fun classifiesMuseInternalGoogleSsoAndExternalUrls() {
-        assertEquals(LinkTarget.INTERNAL, PopupPolicy.classify("https://muse.ai/chat/123"))
-        assertEquals(LinkTarget.INTERNAL, PopupPolicy.classify("https://app.muse.ai/settings"))
+    @Test fun allowsMuseAndMetaFacebookInstagramSsoInternally() {
+        listOf(
+            "https://muse.ai/chat/123",
+            "https://app.muse.ai/settings",
+            "https://auth.meta.com/login",
+            "https://www.facebook.com/login.php",
+            "https://m.facebook.com/dialog/oauth",
+            "https://www.instagram.com/accounts/login/",
+            "https://accountscenter.meta.com/",
+            "https://lookaside.fbsbx.com/test",
+        ).forEach { url ->
+            assertEquals("Expected INTERNAL for $url", LinkTarget.INTERNAL, PopupPolicy.classify(url))
+        }
         assertEquals(LinkTarget.GOOGLE_SSO, PopupPolicy.classify("https://accounts.google.com/o/oauth2/v2/auth"))
         assertEquals(LinkTarget.EXTERNAL, PopupPolicy.classify("https://example.com/docs"))
+        assertEquals("Reject lookalike", LinkTarget.EXTERNAL, PopupPolicy.classify("https://evilfacebook.com/login"))
         assertTrue(GoogleSsoDetector.isDisallowedUserAgentError("Error 403: disallowed_useragent"))
         assertFalse(GoogleSsoDetector.isDisallowedUserAgentError("Network timeout"))
     }

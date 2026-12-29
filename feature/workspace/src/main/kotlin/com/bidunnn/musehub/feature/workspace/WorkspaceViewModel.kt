@@ -7,6 +7,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bidunnn.musehub.core.common.AppResult
 import com.bidunnn.musehub.core.database.AccountDao
 import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.database.AutoApproveLevel
@@ -14,24 +15,29 @@ import com.bidunnn.musehub.core.database.DownloadRecordEntity
 import com.bidunnn.musehub.core.database.DownloadStatsDao
 import com.bidunnn.musehub.core.database.SkillPromptEntity
 import com.bidunnn.musehub.core.database.VaultDao
-import com.bidunnn.musehub.core.webviewengine.LinkTarget
 import com.bidunnn.musehub.core.networkvpn.TunnelManager
 import com.bidunnn.musehub.core.networkvpn.TunnelState
+import com.bidunnn.musehub.core.webviewengine.LinkTarget
+import com.bidunnn.musehub.core.webviewengine.SessionCookieImportParser
 import com.bidunnn.musehub.core.webviewengine.WebViewPool
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class WorkspaceNotice(val text: String, val isError: Boolean = false)
 data class ExternalLinkPrompt(val url: String, val isGoogleSso: Boolean)
 
 @HiltViewModel
 class WorkspaceViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val accountDao: AccountDao,
     downloadStatsDao: DownloadStatsDao,
     vaultDao: VaultDao,
@@ -48,6 +54,8 @@ class WorkspaceViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val warmIds: StateFlow<Set<String>> = webViewPool.warmAccountIds
+    val loadingProgress: StateFlow<Map<String, Int>> = webViewPool.loadingProgress
+    val pageErrors: StateFlow<Map<String, String?>> = webViewPool.pageErrors
     val tunnelStates: StateFlow<Map<String, TunnelState>> = tunnelManager.states
 
     private val _notice = MutableStateFlow<WorkspaceNotice?>(null)
@@ -76,12 +84,8 @@ class WorkspaceViewModel @Inject constructor(
         webViewPool.onGoogleSsoBlocked = { _, url ->
             _externalPrompt.value = ExternalLinkPrompt(url = url, isGoogleSso = true)
         }
-        webViewPool.onDownloadComplete = { _, rec ->
-            _notice.value = WorkspaceNotice("Saved ${rec.filename}")
-        }
-        webViewPool.onDownloadError = { _, msg ->
-            _notice.value = WorkspaceNotice(msg, isError = true)
-        }
+        webViewPool.onDownloadComplete = { _, rec -> _notice.value = WorkspaceNotice("Saved ${rec.filename}") }
+        webViewPool.onDownloadError = { _, msg -> _notice.value = WorkspaceNotice(msg, isError = true) }
     }
 
     fun setFileChooserHandler(handler: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean)?) {
@@ -93,25 +97,37 @@ class WorkspaceViewModel @Inject constructor(
         return webViewPool.acquire(account, hostContext, canvasColorInt, isDark)
     }
 
+    fun reload(accountId: String) { webViewPool.reload(accountId) }
+    fun goHome(accountId: String) { webViewPool.loadUrl(accountId, "https://muse.ai") }
     fun park(accountId: String) { webViewPool.park(accountId) }
-
-    fun sleep(accountId: String) {
-        webViewPool.sleep(accountId)
-        viewModelScope.launch { accountDao.setSleeping(accountId, true) }
-    }
-
-    fun setAutoApproveLevel(account: AccountEntity, level: AutoApproveLevel) {
-        viewModelScope.launch { accountDao.upsert(account.copy(autoApproveLevel = level)) }
-    }
-
-    fun setWatched(account: AccountEntity, watched: Boolean) {
-        viewModelScope.launch { accountDao.setWatched(account.id, watched) }
-    }
-
+    fun sleep(accountId: String) { webViewPool.sleep(accountId); viewModelScope.launch { accountDao.setSleeping(accountId, true) } }
+    fun setAutoApproveLevel(account: AccountEntity, level: AutoApproveLevel) { viewModelScope.launch { accountDao.upsert(account.copy(autoApproveLevel = level)) } }
+    fun setWatched(account: AccountEntity, watched: Boolean) { viewModelScope.launch { accountDao.setWatched(account.id, watched) } }
     fun dismissNotice() { _notice.value = null }
     fun dismissExternalPrompt() { _externalPrompt.value = null }
 
-    override fun onCleared() {
-        webViewPool.onFileChooser = null
+    fun importSessionJson(account: AccountEntity, rawJson: String) {
+        when (val parsed = SessionCookieImportParser.parse(rawJson)) {
+            is AppResult.Failure -> _notice.value = WorkspaceNotice(parsed.error.message, isError = true)
+            is AppResult.Success -> {
+                val cookies = parsed.value
+                val summary = SessionCookieImportParser.summarize(cookies)
+                webViewPool.importSessionCookies(account, cookies) { _ ->
+                    _notice.value = WorkspaceNotice(summary)
+                }
+            }
+        }
     }
+
+    fun importSessionFromUri(account: AccountEntity, uri: Uri) {
+        viewModelScope.launch {
+            val raw = withContext(Dispatchers.IO) {
+                try { appContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } } catch (_: Exception) { null }
+            }
+            if (raw == null) _notice.value = WorkspaceNotice("Unable to read JSON file", isError = true)
+            else importSessionJson(account, raw)
+        }
+    }
+
+    override fun onCleared() { webViewPool.onFileChooser = null }
 }

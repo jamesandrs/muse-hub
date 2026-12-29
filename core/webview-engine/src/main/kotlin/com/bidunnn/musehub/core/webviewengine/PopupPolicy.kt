@@ -5,10 +5,23 @@ import java.net.URI
 enum class LinkTarget { INTERNAL, GOOGLE_SSO, EXTERNAL }
 
 object PopupPolicy {
+    private val internalRootDomains = setOf(
+        "muse.ai",
+        "meta.com",
+        "meta.ai",
+        "facebook.com",
+        "fb.com",
+        "fb.me",
+        "instagram.com",
+        "fbsbx.com",
+        "fbcdn.net",
+        "cdninstagram.com",
+    )
+
     fun classify(rawUrl: String): LinkTarget {
         val host = runCatching { URI(rawUrl).host?.lowercase() }.getOrNull() ?: return LinkTarget.EXTERNAL
         return when {
-            host == "muse.ai" || host.endsWith(".muse.ai") -> LinkTarget.INTERNAL
+            internalRootDomains.any { root -> host == root || host.endsWith(".$root") } -> LinkTarget.INTERNAL
             host == "accounts.google.com" -> LinkTarget.GOOGLE_SSO
             else -> LinkTarget.EXTERNAL
         }

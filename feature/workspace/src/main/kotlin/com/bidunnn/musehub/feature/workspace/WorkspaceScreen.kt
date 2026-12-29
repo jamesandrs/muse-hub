@@ -40,6 +40,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -93,6 +94,10 @@ fun WorkspaceRoute(
     val quickPrompts by viewModel.quickPrompts.collectAsStateWithLifecycle()
     val warmIds by viewModel.warmIds.collectAsStateWithLifecycle()
     val tunnelStates by viewModel.tunnelStates.collectAsStateWithLifecycle()
+    val progressMap by viewModel.loadingProgress.collectAsStateWithLifecycle()
+    val errorMap by viewModel.pageErrors.collectAsStateWithLifecycle()
+    val progress = progressMap[accountId] ?: 100
+    val pageError = errorMap[accountId]
     val tunnelState = tunnelStates[accountId]
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val externalPrompt by viewModel.externalPrompt.collectAsStateWithLifecycle()
@@ -100,6 +105,7 @@ fun WorkspaceRoute(
     val account = accounts.firstOrNull { it.id == accountId }
     var showQuickSheet by remember { mutableStateOf(false) }
     var showDownloadsSheet by remember { mutableStateOf(false) }
+    var showImportSession by remember { mutableStateOf(false) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -189,14 +195,38 @@ fun WorkspaceRoute(
                     Text(if (accountId == "split") "Split view" else "Workspace", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
                 }
             }
+            if (account != null) {
+                Box(
+                    modifier = Modifier.heightIn(min = 48.dp).clickable { viewModel.reload(accountId) }.padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Reload", style = MuseHubTextStyles.Control, color = colors.textSecondary)
+                }
+            }
             Box(
-                modifier = Modifier.heightIn(min = 48.dp).clickable { showDownloadsSheet = true }.padding(horizontal = 12.dp),
+                modifier = Modifier.heightIn(min = 48.dp).clickable { showDownloadsSheet = true }.padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text("Files", style = MuseHubTextStyles.Control, color = colors.textSecondary)
             }
         }
         HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+        if (progress in 1..99) {
+            Box(Modifier.fillMaxWidth().height(2.dp).background(colors.bgWell)) {
+                Box(Modifier.fillMaxWidth(progress / 100f).height(2.dp).background(colors.statusOk))
+            }
+        }
+        pageError?.let { err ->
+            Row(
+                Modifier.fillMaxWidth().background(colors.statusDangerContainer).padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Load issue: $err", style = MuseHubTextStyles.Meta, color = colors.statusDanger, modifier = Modifier.weight(1f), maxLines = 2)
+                Text("Reload", style = MuseHubTextStyles.Control, color = colors.textPrimary, modifier = Modifier.clickable { viewModel.reload(accountId) }.padding(4.dp))
+                Text("Home", style = MuseHubTextStyles.Control, color = colors.statusOk, modifier = Modifier.clickable { viewModel.goHome(accountId) }.padding(4.dp))
+            }
+        }
         if (quickPrompts.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().background(colors.bgSurface).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 quickPrompts.take(8).forEach { sp ->
@@ -261,6 +291,48 @@ fun WorkspaceRoute(
         }
     }
 
+
+    if (showImportSession && account != null) {
+        var jsonInput by remember { mutableStateOf("") }
+        val jsonPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                showImportSession = false
+                viewModel.importSessionFromUri(account, uri)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showImportSession = false },
+            containerColor = colors.bgSurface,
+            title = { Text("Import session (JSON)", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Paste Cookie-Editor JSON array, {cookies:[...]}, or {hatch_sess:...}. Stored strictly inside ${account.displayName} ProfileStore.",
+                        style = MuseHubTextStyles.Meta,
+                        color = colors.textTertiary,
+                    )
+                    OutlinedTextField(
+                        value = jsonInput,
+                        onValueChange = { jsonInput = it },
+                        label = { Text("Cookie JSON") },
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    TextButton(onClick = { jsonPicker.launch(arrayOf("application/json", "text/*", "*/*")) }) {
+                        Text("Pick .json file instead", color = colors.statusOk)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showImportSession = false; viewModel.importSessionJson(account, jsonInput) },
+                    enabled = jsonInput.isNotBlank(),
+                ) { Text("Import & reload", color = colors.textPrimary) }
+            },
+            dismissButton = { TextButton(onClick = { showImportSession = false }) { Text("Cancel", color = colors.textSecondary) } },
+        )
+    }
+
     if (showQuickSheet && account != null) {
         ModalBottomSheet(
             onDismissRequest = { showQuickSheet = false },
@@ -289,6 +361,9 @@ fun WorkspaceRoute(
                 },
                 onOpenSpoof = { showQuickSheet = false; onOpenSpoof(account.id) },
                 onOpenNetwork = { showQuickSheet = false; onOpenNetwork() },
+                onReload = { showQuickSheet = false; viewModel.reload(account.id) },
+                onGoHome = { showQuickSheet = false; viewModel.goHome(account.id) },
+                onImportSession = { showQuickSheet = false; showImportSession = true },
                 onLevelChange = { lvl -> viewModel.setAutoApproveLevel(account, lvl) },
                 onWatchChange = { w -> viewModel.setWatched(account, w) },
             )
@@ -373,6 +448,9 @@ private fun QuickAccountSheetContent(
     onKeepWarmHome: () -> Unit,
     onOpenSpoof: () -> Unit,
     onOpenNetwork: () -> Unit,
+    onReload: () -> Unit,
+    onGoHome: () -> Unit,
+    onImportSession: () -> Unit,
     onLevelChange: (AutoApproveLevel) -> Unit,
     onWatchChange: (Boolean) -> Unit,
 ) {
@@ -420,6 +498,15 @@ private fun QuickAccountSheetContent(
                 Text("Monitor unopened approval cards", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
             }
             MuseSwitch(checked = current.isWatched, onCheckedChange = onWatchChange)
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onReload), verticalAlignment = Alignment.CenterVertically) {
+            Text("Reload page", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onGoHome), verticalAlignment = Alignment.CenterVertically) {
+            Text("Go to muse.ai home", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onImportSession), verticalAlignment = Alignment.CenterVertically) {
+            Text("Import session (JSON)", style = MuseHubTextStyles.RowTitle, color = colors.statusOk)
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onOpenSpoof), verticalAlignment = Alignment.CenterVertically) {
             Text("Region & device spoof", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)

@@ -73,6 +73,12 @@ class WebViewPool @Inject constructor(
     private val _warmAccountIds = MutableStateFlow<Set<String>>(emptySet())
     val warmAccountIds: StateFlow<Set<String>> = _warmAccountIds.asStateFlow()
 
+    private val _loadingProgress = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val loadingProgress: StateFlow<Map<String, Int>> = _loadingProgress.asStateFlow()
+
+    private val _pageErrors = MutableStateFlow<Map<String, String?>>(emptyMap())
+    val pageErrors: StateFlow<Map<String, String?>> = _pageErrors.asStateFlow()
+
     var onUrlChanged: ((accountId: String, url: String) -> Unit)? = null
     var onAuthState: ((accountId: String, state: AuthState) -> Unit)? = null
     var onExternalUrl: ((accountId: String, target: LinkTarget, url: String) -> Unit)? = null
@@ -107,6 +113,8 @@ class WebViewPool @Inject constructor(
         }
         val profile = ProfileStore.getInstance().getOrCreateProfile(account.profileKey)
         WebViewCompat.setProfile(webView, profile.name)
+        profile.cookieManager.setAcceptCookie(true)
+        profile.cookieManager.setAcceptThirdPartyCookies(webView, true)
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             val region = regionRegistry.findById(account.regionPresetId) ?: regionRegistry.allRegions().first()
@@ -192,6 +200,41 @@ class WebViewPool @Inject constructor(
     }
 
     @UiThread
+    fun reload(accountId: String) {
+        _pageErrors.value = _pageErrors.value.toMutableMap().apply { remove(accountId) }
+        entries[accountId]?.webView?.reload()
+    }
+
+    @UiThread
+    fun loadUrl(accountId: String, url: String) {
+        _pageErrors.value = _pageErrors.value.toMutableMap().apply { remove(accountId) }
+        entries[accountId]?.webView?.loadUrl(url)
+    }
+
+    @UiThread
+    fun importSessionCookies(account: AccountEntity, cookies: List<ImportedCookie>, onDone: (Int) -> Unit) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) || cookies.isEmpty()) {
+            onDone(0); return
+        }
+        val profile = ProfileStore.getInstance().getOrCreateProfile(account.profileKey)
+        val cm = profile.cookieManager
+        cm.setAcceptCookie(true)
+        var remaining = cookies.size
+        for (c in cookies) {
+            cm.setCookie(c.targetHttpsUrl(), c.toSetCookieHeader()) {
+                remaining--
+                if (remaining == 0) {
+                    cm.flush()
+                    val auth = CookieAuthProbe.evaluateCookieHeader(cm.getCookie("https://muse.ai"))
+                    onAuthState?.invoke(account.id, auth)
+                    entries[account.id]?.webView?.loadUrl("https://muse.ai")
+                    onDone(cookies.size)
+                }
+            }
+        }
+    }
+
+    @UiThread
     fun parkAllWarm() {
         entries.keys.toList().forEach(::park)
     }
@@ -242,12 +285,23 @@ class WebViewPool @Inject constructor(
                 LinkTarget.EXTERNAL -> { onExternalUrl?.invoke(accountId, target, url); true }
             }
         }
+        override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+            _pageErrors.value = _pageErrors.value.toMutableMap().apply { remove(accountId) }
+        }
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (request.isForMainFrame && GoogleSsoDetector.isDisallowedUserAgentError(error.description?.toString())) {
+            if (!request.isForMainFrame) return
+            val desc = error.description?.toString().orEmpty()
+            if (GoogleSsoDetector.isDisallowedUserAgentError(desc)) {
                 onGoogleSsoBlocked?.invoke(accountId, request.url.toString())
+                return
+            }
+            if (error.errorCode != WebViewClient.ERROR_UNKNOWN && desc.isNotBlank()) {
+                _pageErrors.value = _pageErrors.value.toMutableMap().apply { put(accountId, desc) }
             }
         }
         override fun onPageFinished(view: WebView, url: String) {
+            _loadingProgress.value = _loadingProgress.value.toMutableMap().apply { put(accountId, 100) }
+            _pageErrors.value = _pageErrors.value.toMutableMap().apply { remove(accountId) }
             profile.cookieManager.flush()
             if (url.startsWith("https://muse.ai")) onUrlChanged?.invoke(accountId, url)
             val cookies = profile.cookieManager.getCookie("https://muse.ai")
@@ -256,6 +310,9 @@ class WebViewPool @Inject constructor(
     }
 
     private fun buildChromeClient(accountId: String, profile: Profile, parent: WebView): WebChromeClient = object : WebChromeClient() {
+        override fun onProgressChanged(view: WebView, newProgress: Int) {
+            _loadingProgress.value = _loadingProgress.value.toMutableMap().apply { put(accountId, newProgress) }
+        }
         override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean =
             onFileChooser?.invoke(callback, params) ?: false
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
@@ -312,6 +369,7 @@ class WebViewPool @Inject constructor(
         s.allowContentAccess = true
         s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         s.setSupportMultipleWindows(true)
+        s.javaScriptCanOpenWindowsAutomatically = true
         s.mediaPlaybackRequiresUserGesture = false
         s.userAgentString = s.userAgentString.replace("; wv", "")
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
