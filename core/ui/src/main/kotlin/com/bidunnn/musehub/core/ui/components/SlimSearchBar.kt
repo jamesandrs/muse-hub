@@ -15,6 +15,8 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,11 +35,24 @@ fun SlimSearchBar(
     val colors = MuseHubTheme.colors
     val shape = RoundedCornerShape(18.dp)
 
-    // Create a TextFieldState that syncs with the incoming `query` string.
-    val state = rememberTextFieldState(
-        initialText = query,
-        onTextChanged = { onQueryChange(it.toString()) }
-    )
+    val state = rememberTextFieldState(initialText = query)
+
+    // Sync external query -> TextFieldState (e.g. when parent resets search)
+    LaunchedEffect(query) {
+        if (state.text.toString() != query) {
+            state.setTextAndPlaceCursorAtEnd(query)
+        }
+    }
+
+    // Observe TextFieldState changes -> notify parent
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }
+            .collect { text ->
+                if (text != query) {
+                    onQueryChange(text)
+                }
+            }
+    }
 
     Row(
         modifier = modifier
@@ -68,7 +83,6 @@ fun SlimSearchBar(
                 style = MuseHubTextStyles.Meta,
                 color = colors.textTertiary,
                 modifier = Modifier.clickable {
-                    // Programmatically clear the text via state.edit
                     state.edit { replace(0, length, "") }
                 },
             )
