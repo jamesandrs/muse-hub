@@ -1,0 +1,76 @@
+package com.bidunnn.musehub.core.webviewengine
+
+import com.bidunnn.musehub.core.common.SupportedRegion
+import java.time.Instant
+import java.time.ZoneId
+import kotlin.random.Random
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+object SpoofScriptBuilder {
+    private val json = Json
+    private fun jsStr(v: String): String = json.encodeToString(v)
+    private fun jsList(v: List<String>): String = json.encodeToString(v)
+
+    fun timezoneSyncPrompt(ianaTimezone: String): String = "change my timezone to ${ianaTimezone.trim()}"
+
+    fun jitteredCoords(region: SupportedRegion, seed: Long): Pair<Double, Double> {
+        val rng = Random(seed)
+        val dLat = (rng.nextDouble() - 0.5) * 0.04
+        val dLng = (rng.nextDouble() - 0.5) * 0.04
+        return (region.latitude + dLat).coerceIn(-89.9, 89.9) to (region.longitude + dLng).coerceIn(-179.9, 179.9)
+    }
+
+    fun build(config: SpoofConfig, region: SupportedRegion, sessionSeed: Long, nowEpochMs: Long = System.currentTimeMillis()): String {
+        if (!config.enabled) return ""
+        val cleanUa = config.userAgent.replace("; wv", "")
+        val tzOffsetMinutes = runCatching {
+            ZoneId.of(region.ianaTimezone).rules.getOffset(Instant.ofEpochMilli(nowEpochMs)).totalSeconds / -60
+        }.getOrDefault(0)
+        val (lat, lng) = jitteredCoords(region, sessionSeed)
+        val primaryLang = region.languages.firstOrNull() ?: "en-US"
+        val langsJson = jsList(region.languages)
+        val tzJson = jsStr(region.ianaTimezone)
+        val uaJson = jsStr(cleanUa)
+        val platJson = jsStr(config.platform)
+        val chPlatJson = jsStr(config.chPlatform)
+        val chMobile = config.chMobile
+
+        val sb = StringBuilder()
+        sb.append("(function(){if(window.__mhSpoofed)return;window.__mhSpoofed=true;")
+        sb.append("function def(o,k,v){try{Object.defineProperty(o,k,{get:function(){return v;},configurable:true});}catch(e){}}")
+        sb.append("def(navigator,\"userAgent\",$uaJson);")
+        sb.append("def(navigator,\"platform\",$platJson);")
+        sb.append("def(navigator,\"vendor\",\"Google Inc.\");")
+        sb.append("def(navigator,\"hardwareConcurrency\",${config.hardwareConcurrency});")
+        sb.append("def(navigator,\"deviceMemory\",${config.deviceMemoryGb});")
+        sb.append("def(screen,\"width\",${config.screenWidth});def(screen,\"height\",${config.screenHeight});")
+        sb.append("def(window,\"devicePixelRatio\",${config.devicePixelRatio});")
+        sb.append("var brands=[{brand:\"Chromium\",version:\"138\"},{brand:\"Google Chrome\",version:\"138\"},{brand:\"Not)A;Brand\",version:\"24\"}];")
+        sb.append("var uad={brands:brands,mobile:$chMobile,platform:$chPlatJson,getHighEntropyValues:function(){return Promise.resolve({brands:brands,mobile:$chMobile,platform:$chPlatJson,platformVersion:\"15.0.0\",fullVersionList:brands});}};")
+        sb.append("def(navigator,\"userAgentData\",uad);")
+        if (config.spoofLanguage) {
+            sb.append("def(navigator,\"language\",${jsStr(primaryLang)});")
+            sb.append("def(navigator,\"languages\",$langsJson);")
+        }
+        if (config.spoofTimezone) {
+            sb.append("var _ro=Intl.DateTimeFormat.prototype.resolvedOptions;")
+            sb.append("Intl.DateTimeFormat.prototype.resolvedOptions=function(){var r=_ro.call(this);r.timeZone=$tzJson;return r;};")
+            sb.append("Date.prototype.getTimezoneOffset=function(){return $tzOffsetMinutes;};")
+        }
+        if (config.spoofGeolocation) {
+            sb.append("var _geo={coords:{latitude:$lat,longitude:$lng,accuracy:28,altitude:null,altitudeAccuracy:null,heading:null,speed:null},timestamp:Date.now()};")
+            sb.append("if(navigator.geolocation){navigator.geolocation.getCurrentPosition=function(ok){ok(_geo);};navigator.geolocation.watchPosition=function(ok){ok(_geo);return 1;};}")
+        }
+        if (config.webRtcRelayOnly) {
+            sb.append("var _PC=window.RTCPeerConnection||window.webkitRTCPeerConnection;")
+            sb.append("if(_PC){var _Wrapped=function(c,o){c=Object.assign({},c,{iceTransportPolicy:\"relay\"});return new _PC(c,o);};_Wrapped.prototype=_PC.prototype;window.RTCPeerConnection=_Wrapped;}")
+        }
+        if (config.canvasNoiseEnabled) {
+            val n = ((sessionSeed % 3L) + 1L).toInt()
+            sb.append("window.__mhCanvasNoise=$n;var _td=HTMLCanvasElement.prototype.toDataURL;HTMLCanvasElement.prototype.toDataURL=function(){try{var c=this.getContext(\"2d\");if(c){var d=c.getImageData(0,0,1,1);d.data[0]=(d.data[0]+$n)%255;c.putImageData(d,0,0);}}catch(e){}return _td.apply(this,arguments);};")
+        }
+        sb.append("})();")
+        return sb.toString()
+    }
+}
