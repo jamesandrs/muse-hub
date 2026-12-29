@@ -48,7 +48,7 @@ object TraceVerifier {
         proxyType: Proxy.Type = Proxy.Type.HTTP,
         timeoutMs: Int = 8_000,
     ): AppResult<Pair<ExitTrace, Int>> = withContext(Dispatchers.IO) {
-        val proxy = Proxy(proxyType, InetSocketAddress(host, port))
+        val proxy = if (proxyType == Proxy.Type.DIRECT) Proxy.NO_PROXY else Proxy(proxyType, InetSocketAddress(host, port))
         val startNs = System.nanoTime()
         val conn = (URL(TRACE_URL).openConnection(proxy) as HttpURLConnection).apply {
             connectTimeout = timeoutMs

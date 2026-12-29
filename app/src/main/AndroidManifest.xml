@@ -25,5 +25,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name="com.bidunnn.musehub.core.webviewengine.Slot1Service" android:exported="false" android:process=":slot1" />
+        <service android:name="com.bidunnn.musehub.core.webviewengine.Slot2Service" android:exported="false" android:process=":slot2" />
+        <service android:name="com.bidunnn.musehub.core.webviewengine.Slot3Service" android:exported="false" android:process=":slot3" />
+        <service android:name="com.bidunnn.musehub.core.webviewengine.Slot4Service" android:exported="false" android:process=":slot4" />
+        <service android:name="com.bidunnn.musehub.core.webviewengine.Slot5Service" android:exported="false" android:process=":slot5" />
+        <service android:name="com.bidunnn.musehub.core.webviewengine.Slot6Service" android:exported="false" android:process=":slot6" />
+        <service android:name="com.bidunnn.musehub.core.webviewengine.Slot7Service" android:exported="false" android:process=":slot7" />
+        <service android:name="com.bidunnn.musehub.core.webviewengine.Slot8Service" android:exported="false" android:process=":slot8" />
     </application>
 </manifest>
