@@ -45,6 +45,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.database.AuthState
 import com.bidunnn.musehub.core.database.IsolationMode
+import com.bidunnn.musehub.core.automation.PendingApproval
+import com.bidunnn.musehub.core.ui.components.ApprovalRowAction
+import com.bidunnn.musehub.core.ui.components.InlineApprovalRow
 import com.bidunnn.musehub.core.ui.components.MusePinIcon
 import com.bidunnn.musehub.core.ui.components.MusePlusIcon
 import com.bidunnn.musehub.core.ui.components.MuseSplitIcon
@@ -82,7 +85,7 @@ fun HubRoute(
                 Text("Muse Hub", style = MuseHubTextStyles.ScreenTitle, color = colors.textPrimary)
                 Spacer(Modifier.weight(1f))
                 Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                    RouteStatusPill(label = "No tunnel", isVerified = false, onClick = onOpenNetwork)
+                    RouteStatusPill(label = state.routePill.label, isVerified = state.routePill.isVerified, isBlocked = state.routePill.isBlocked, onClick = onOpenNetwork)
                 }
                 Box(
                     modifier = Modifier.size(48.dp).clickable(onClick = viewModel::openAddDialog),
@@ -124,6 +127,7 @@ fun HubRoute(
                         viewModel.onFilterChange(HubFilter.Folder(folder.id))
                     }
                 }
+                if (state.pendingTotal > 0) { FilterChipPill("Review ${state.pendingTotal}", state.filter == HubFilter.Review) { viewModel.onFilterChange(HubFilter.Review) } }
                 FilterChipPill("Pinned", state.filter == HubFilter.Pinned) { viewModel.onFilterChange(HubFilter.Pinned) }
                 FilterChipPill("Sleep", state.filter == HubFilter.Sleeping) { viewModel.onFilterChange(HubFilter.Sleeping) }
             }
@@ -228,12 +232,17 @@ fun HubRoute(
                 ) {
                     state.visibleAccounts.forEachIndexed { idx, acc ->
                         if (idx > 0) HorizontalDivider(modifier = Modifier.padding(start = 68.dp), color = colors.borderSubtle, thickness = 1.dp)
+                        val pendingItem = state.pendingByAccount[acc.id]
                         AccountRow(
                             account = acc,
+                            pending = pendingItem,
                             tint = AvatarPalette[Math.floorMod(acc.sortOrder, AvatarPalette.size)],
                             onOpen = { onOpenAccount(acc.id) },
                             onLongPress = { menuAccount = acc },
                             onToggleSleep = { viewModel.toggleSleep(acc) },
+                            onAllow = { pendingItem?.let { viewModel.allowPending(it.request.approvalId) } },
+                            onAlways = { pendingItem?.let { viewModel.alwaysPending(it.request.approvalId) } },
+                            onDeny = { pendingItem?.let { viewModel.denyPending(it.request.approvalId) } },
                         )
                     }
                 }
@@ -254,6 +263,7 @@ fun HubRoute(
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(target.displayName, style = MuseHubTextStyles.SubTitle, color = colors.textPrimary, modifier = Modifier.padding(bottom = 8.dp))
                 SheetRow("Resume latest chat") { menuAccount = null; onOpenAccount(target.id) }
+                SheetRow(if (target.isWatched) "Stop background watch" else "Watch in background") { menuAccount = null; viewModel.toggleWatch(target) }
                 SheetRow(if (target.isPinnedKeepAlive) "Unpin Keep-Alive" else "Pin Keep-Alive (max 4)") { menuAccount = null; viewModel.togglePin(target) }
                 SheetRow(if (target.isSleeping) "Wake account" else "Sleep & keep login") { menuAccount = null; viewModel.toggleSleep(target) }
                 SheetRow("Delete profile", isDanger = true) { menuAccount = null; confirmDelete = target }
@@ -305,34 +315,51 @@ private fun FilterChipPill(label: String, selected: Boolean, onClick: () -> Unit
 @Composable
 private fun AccountRow(
     account: AccountEntity,
+    pending: PendingApproval?,
     tint: Color,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
     onToggleSleep: () -> Unit,
+    onAllow: () -> Unit,
+    onAlways: () -> Unit,
+    onDeny: () -> Unit,
 ) {
     val colors = MuseHubTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .combinedClickable(onClick = onOpen, onLongClick = onLongPress)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        QuotaRingAvatar(account.displayName, account.quotaWeeklyPercent, account.isSleeping, tint, size = 40.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(account.displayName, style = MuseHubTextStyles.RowTitle, color = if (account.isSleeping) colors.textTertiary else colors.textPrimary, maxLines = 1)
-                if (account.isPinnedKeepAlive) MusePinIcon(tint = colors.textTertiary)
+    Column(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = onLongPress)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            QuotaRingAvatar(account.displayName, account.quotaWeeklyPercent, account.isSleeping, tint, size = 40.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(account.displayName, style = MuseHubTextStyles.RowTitle, color = if (account.isSleeping) colors.textTertiary else colors.textPrimary, maxLines = 1)
+                    if (account.isPinnedKeepAlive) MusePinIcon(tint = colors.textTertiary)
+                }
+                val modeTag = if (account.isolationMode == IsolationMode.DEDICATED_SLOT) "Slot ${account.assignedSlotIndex ?: 1}" else "Shared"
+                val watchTag = if (account.isWatched && !account.isSleeping) " · Watch" else ""
+                val authTag = when (account.lastAuthState) { AuthState.LOGGED_IN -> "Signed in"; AuthState.LOGGED_OUT -> "Sign in"; AuthState.UNKNOWN -> "Ready" }
+                Text("${account.regionPresetId.uppercase()} · $modeTag · ${if (account.isSleeping) "Sleeping" else authTag}$watchTag", style = MuseHubTextStyles.Meta, color = colors.textTertiary, maxLines = 1)
             }
-            val modeTag = if (account.isolationMode == IsolationMode.DEDICATED_SLOT) "Slot ${account.assignedSlotIndex ?: 1}" else "Shared"
-            val authTag = when (account.lastAuthState) { AuthState.LOGGED_IN -> "Signed in"; AuthState.LOGGED_OUT -> "Sign in"; AuthState.UNKNOWN -> "Ready" }
-            Text("${account.regionPresetId.uppercase()} · $modeTag · ${if (account.isSleeping) "Sleeping" else authTag}", style = MuseHubTextStyles.Meta, color = colors.textTertiary, maxLines = 1)
+            Box(Modifier.heightIn(min = 48.dp).clickable(onClick = onToggleSleep), contentAlignment = Alignment.Center) {
+                Box(Modifier.height(30.dp).clip(RoundedCornerShape(8.dp)).background(colors.bgWell).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                    Text(if (account.isSleeping) "Wake" else (account.quotaWeeklyPercent?.let { "$it%" } ?: "—"), style = MuseHubTextStyles.Control, color = colors.textSecondary)
+                }
+            }
         }
-        Box(Modifier.heightIn(min = 48.dp).clickable(onClick = onToggleSleep), contentAlignment = Alignment.Center) {
-            Box(Modifier.height(30.dp).clip(RoundedCornerShape(8.dp)).background(colors.bgWell).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                Text(if (account.isSleeping) "Wake" else (account.quotaWeeklyPercent?.let { "$it%" } ?: "—"), style = MuseHubTextStyles.Control, color = colors.textSecondary)
+        if (pending != null) {
+            Box(Modifier.fillMaxWidth().padding(start = 66.dp, end = 14.dp, bottom = 12.dp)) {
+                val action = if (pending.isHardBlocked) {
+                    ApprovalRowAction.HardBlocked("Open", onOpen, onDeny)
+                } else {
+                    ApprovalRowAction.Standard(onAllow, onAlways, onDeny)
+                }
+                InlineApprovalRow(
+                    host = pending.request.host,
+                    subtitle = if (pending.isHardBlocked) pending.reason else pending.request.summary.ifBlank { pending.reason },
+                    action = action,
+                )
             }
         }
     }

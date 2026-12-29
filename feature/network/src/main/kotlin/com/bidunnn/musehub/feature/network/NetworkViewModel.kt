@@ -55,8 +55,14 @@ class NetworkViewModel @Inject constructor(
     private val _killSwitch = MutableStateFlow(true)
     val killSwitch: StateFlow<Boolean> = _killSwitch.asStateFlow()
 
-    fun setAllowAnySupported(v: Boolean) { _allowAnySupported.value = v }
-    fun setKillSwitch(v: Boolean) { _killSwitch.value = v }
+    fun setAllowAnySupported(v: Boolean) {
+        _allowAnySupported.value = v
+        viewModelScope.launch { configs.value.forEach { tunnelDao.upsert(it.copy(allowAnySupportedRegion = v)) } }
+    }
+    fun setKillSwitch(v: Boolean) {
+        _killSwitch.value = v
+        viewModelScope.launch { configs.value.forEach { tunnelDao.upsert(it.copy(killSwitchEnabled = v)) } }
+    }
     fun clearNotice() { _notice.value = null }
     fun prepareVpnConsent(): Intent? = tunnelManager.prepareVpnConsent()
 

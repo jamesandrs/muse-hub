@@ -19,6 +19,8 @@ dependencies {
     implementation(project(":core:database"))
     implementation(project(":core:ui"))
     implementation(project(":core:webview-engine"))
+    implementation(project(":core:automation"))
+    implementation(project(":core:network-vpn"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.foundation)

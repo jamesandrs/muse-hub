@@ -15,21 +15,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.bidunnn.musehub.core.ui.components.MuseGridIcon
 import com.bidunnn.musehub.core.ui.components.MuseInboxIcon
 import com.bidunnn.musehub.core.ui.components.MuseMoreIcon
@@ -40,8 +45,8 @@ import com.bidunnn.musehub.core.ui.theme.ThemeMode
 import com.bidunnn.musehub.feature.hub.HubRoute
 import com.bidunnn.musehub.feature.more.MoreScreen
 import com.bidunnn.musehub.feature.network.NetworkRoute
+import com.bidunnn.musehub.feature.queue.QueueRoute
 import com.bidunnn.musehub.feature.spoof.SpoofRoute
-import com.bidunnn.musehub.feature.queue.QueuePlaceholderScreen
 import com.bidunnn.musehub.feature.workspace.WorkspaceRoute
 
 private enum class TopTab(val label: String) { HUB("Hub"), QUEUE("Queue"), NETWORK("Network"), MORE("More") }
@@ -56,6 +61,9 @@ private sealed interface AppRoute {
 fun MuseHubAppShell(
     themeMode: ThemeMode,
     flagSecureEnabled: Boolean,
+    pendingCount: Int,
+    deepLinkAccountId: String?,
+    onDeepLinkConsumed: () -> Unit,
     isolationStatusLabel: String,
     isolationPassed: Boolean?,
     onThemeChange: (ThemeMode) -> Unit,
@@ -66,6 +74,15 @@ fun MuseHubAppShell(
     val current = backStack.last()
     val activeTab = (current as? AppRoute.Tab)?.tab
     val colors = MuseHubTheme.colors
+
+    LaunchedEffect(deepLinkAccountId) {
+        if (!deepLinkAccountId.isNullOrBlank()) {
+            backStack.clear()
+            backStack.add(AppRoute.Tab(TopTab.HUB))
+            backStack.add(AppRoute.Workspace(deepLinkAccountId))
+            onDeepLinkConsumed()
+        }
+    }
 
     BackHandler(enabled = backStack.size > 1) { backStack.removeAt(backStack.lastIndex) }
     fun selectTab(tab: TopTab) { backStack.clear(); backStack.add(AppRoute.Tab(tab)) }
@@ -78,7 +95,7 @@ fun MuseHubAppShell(
                     onOpenSplit = { backStack.add(AppRoute.Workspace("split")) },
                     onOpenNetwork = { selectTab(TopTab.NETWORK) },
                 )
-                TopTab.QUEUE -> QueuePlaceholderScreen()
+                TopTab.QUEUE -> QueueRoute(onOpenAccount = { id -> backStack.add(AppRoute.Workspace(id)) })
                 TopTab.NETWORK -> NetworkRoute()
                 TopTab.MORE -> MoreScreen(
                     themeMode = themeMode,
@@ -109,7 +126,7 @@ fun MuseHubAppShell(
         if (useRail) {
             Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {
                 Column(Modifier.width(80.dp).fillMaxHeight().background(colors.bgSurface).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TopTab.entries.forEach { tab -> NavItem(tab, activeTab == tab) { selectTab(tab) } }
+                    TopTab.entries.forEach { tab -> NavItem(tab, activeTab == tab, if (tab == TopTab.QUEUE) pendingCount else 0) { selectTab(tab) } }
                 }
                 VerticalDivider(color = colors.borderSubtle, thickness = 1.dp)
                 Box(Modifier.weight(1f).fillMaxHeight()) { body() }
@@ -121,7 +138,7 @@ fun MuseHubAppShell(
                     Column(Modifier.fillMaxWidth().background(colors.bgSurface).windowInsetsPadding(WindowInsets.navigationBars)) {
                         HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
                         Row(Modifier.fillMaxWidth().height(68.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TopTab.entries.forEach { tab -> Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { NavItem(tab, activeTab == tab) { selectTab(tab) } } }
+                            TopTab.entries.forEach { tab -> Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { NavItem(tab, activeTab == tab, if (tab == TopTab.QUEUE) pendingCount else 0) { selectTab(tab) } } }
                         }
                     }
                 }
@@ -131,16 +148,23 @@ fun MuseHubAppShell(
 }
 
 @Composable
-private fun NavItem(tab: TopTab, selected: Boolean, onClick: () -> Unit) {
+private fun NavItem(tab: TopTab, selected: Boolean, badgeCount: Int, onClick: () -> Unit) {
     val colors = MuseHubTheme.colors
     val iconTint: Color = if (selected) colors.textPrimary else colors.textTertiary
     Column(modifier = Modifier.clickable(onClick = onClick).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Box(Modifier.width(48.dp).height(28.dp).clip(RoundedCornerShape(14.dp)).background(if (selected) colors.navIndicator else Color.Transparent), contentAlignment = Alignment.Center) {
-            when (tab) {
-                TopTab.HUB -> MuseGridIcon(iconTint)
-                TopTab.QUEUE -> MuseInboxIcon(iconTint)
-                TopTab.NETWORK -> MuseShieldIcon(iconTint)
-                TopTab.MORE -> MuseMoreIcon(iconTint)
+        Box(contentAlignment = Alignment.TopEnd) {
+            Box(Modifier.width(48.dp).height(28.dp).clip(RoundedCornerShape(14.dp)).background(if (selected) colors.navIndicator else Color.Transparent), contentAlignment = Alignment.Center) {
+                when (tab) {
+                    TopTab.HUB -> MuseGridIcon(iconTint)
+                    TopTab.QUEUE -> MuseInboxIcon(iconTint)
+                    TopTab.NETWORK -> MuseShieldIcon(iconTint)
+                    TopTab.MORE -> MuseMoreIcon(iconTint)
+                }
+            }
+            if (badgeCount > 0) {
+                Box(Modifier.size(16.dp).clip(CircleShape).background(colors.statusReview), contentAlignment = Alignment.Center) {
+                    Text(if (badgeCount > 9) "9+" else badgeCount.toString(), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
         Text(tab.label, style = MuseHubTextStyles.Meta, color = if (selected) colors.textPrimary else colors.textTertiary, maxLines = 1)

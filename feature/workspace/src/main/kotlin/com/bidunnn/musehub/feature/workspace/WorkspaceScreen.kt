@@ -58,7 +58,10 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.database.DownloadRecordEntity
+import com.bidunnn.musehub.core.database.AutoApproveLevel
 import com.bidunnn.musehub.core.database.IsolationMode
+import com.bidunnn.musehub.core.ui.components.MuseLockIcon
+import com.bidunnn.musehub.core.ui.components.MuseSwitch
 import com.bidunnn.musehub.core.ui.components.QuotaRingAvatar
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
@@ -267,6 +270,8 @@ fun WorkspaceRoute(
                 },
                 onOpenSpoof = { showQuickSheet = false; onOpenSpoof(account.id) },
                 onOpenNetwork = { showQuickSheet = false; onOpenNetwork() },
+                onLevelChange = { lvl -> viewModel.setAutoApproveLevel(account, lvl) },
+                onWatchChange = { w -> viewModel.setWatched(account, w) },
             )
         }
     }
@@ -349,6 +354,8 @@ private fun QuickAccountSheetContent(
     onKeepWarmHome: () -> Unit,
     onOpenSpoof: () -> Unit,
     onOpenNetwork: () -> Unit,
+    onLevelChange: (AutoApproveLevel) -> Unit,
+    onWatchChange: (Boolean) -> Unit,
 ) {
     val colors = MuseHubTheme.colors
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -374,6 +381,27 @@ private fun QuickAccountSheetContent(
             }
         }
         HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Auto-approve", style = MuseHubTextStyles.Control, color = colors.textPrimary, modifier = Modifier.weight(1f))
+            MuseLockIcon(tint = colors.statusDanger, size = 12.dp)
+            Spacer(Modifier.width(4.dp))
+            Text("Payments blocked", style = MuseHubTextStyles.Meta, color = colors.statusDanger)
+        }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.bgWell).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(AutoApproveLevel.L0_OFF to "Off", AutoApproveLevel.L1_WATCH to "Watch", AutoApproveLevel.L2_TRUST to "Trust", AutoApproveLevel.L3_AUTO to "Auto").forEach { (lvl, lbl) ->
+                val sel = current.autoApproveLevel == lvl
+                Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(8.dp)).background(if (sel) colors.ctaContainer else colors.bgWell).clickable { onLevelChange(lvl) }, contentAlignment = Alignment.Center) {
+                    Text(lbl, style = MuseHubTextStyles.Control, color = if (sel) colors.ctaOnContainer else colors.textSecondary)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Watch in background", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+                Text("Monitor unopened approval cards", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+            }
+            MuseSwitch(checked = current.isWatched, onCheckedChange = onWatchChange)
+        }
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onOpenSpoof), verticalAlignment = Alignment.CenterVertically) {
             Text("Region & device spoof", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
         }

@@ -17,8 +17,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.bidunnn.musehub.core.automation.ApprovalCoordinator
+import com.bidunnn.musehub.core.automation.PendingApprovalStore
+import com.bidunnn.musehub.core.database.AccountDao
 import com.bidunnn.musehub.core.security.PrivacyWindowHelper
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
 import com.bidunnn.musehub.core.ui.theme.ThemeMode
@@ -35,25 +40,42 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var prefs: AppPreferences
     @Inject lateinit var twoPhaseDeleter: TwoPhaseDeleter
     @Inject lateinit var webViewPool: WebViewPool
+    @Inject lateinit var approvalCoordinator: ApprovalCoordinator
+    @Inject lateinit var pendingApprovalStore: PendingApprovalStore
+    @Inject lateinit var accountDao: AccountDao
+    @Inject lateinit var notifications: MuseHubNotifications
 
     private var deletionsDrained by mutableStateOf(false)
     private var isolationLabel by mutableStateOf("Run test")
     private var isolationPassed by mutableStateOf<Boolean?>(null)
+    private var deepLinkAccountId by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        deepLinkAccountId = intent?.getStringExtra(MuseHubNotifications.EXTRA_OPEN_ACCOUNT_ID)
+        notifications.ensureChannels()
+        wireAutomationBridge()
+
         val capabilities = WebViewCapabilities.probe(this)
-        // Drain queued Chromium ProfileStore deletions strictly BEFORE any WebView initializes
         lifecycleScope.launch {
             if (capabilities.multiProfile) {
                 try { twoPhaseDeleter.drainPendingDeletions() } catch (_: Exception) {}
             }
             deletionsDrained = true
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                accountDao.observeAll().collect { accounts ->
+                    val watching = accounts.count { it.isWatched && !it.isSleeping }
+                    MuseHubWatchService.syncFromForeground(this@MainActivity, watching)
+                }
+            }
+        }
         setContent {
             val themeMode by prefs.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
             val flagSecure by prefs.flagSecureEnabled.collectAsStateWithLifecycle(initialValue = false)
+            val pendingItems by pendingApprovalStore.items.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val effectiveDark = when (themeMode) {
                 ThemeMode.SYSTEM -> systemDark
@@ -81,6 +103,9 @@ class MainActivity : ComponentActivity() {
                     else -> MuseHubAppShell(
                         themeMode = themeMode,
                         flagSecureEnabled = flagSecure,
+                        pendingCount = pendingItems.size,
+                        deepLinkAccountId = deepLinkAccountId,
+                        onDeepLinkConsumed = { deepLinkAccountId = null },
                         isolationStatusLabel = isolationLabel,
                         isolationPassed = isolationPassed,
                         onThemeChange = { mode -> lifecycleScope.launch { prefs.setThemeMode(mode) } },
@@ -92,6 +117,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(MuseHubNotifications.EXTRA_OPEN_ACCOUNT_ID)?.let { deepLinkAccountId = it }
+    }
+
     override fun onPause() {
         super.onPause()
         webViewPool.parkAllWarm()
@@ -100,6 +130,14 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         webViewPool.onTrimMemory(level)
+    }
+
+    private fun wireAutomationBridge() {
+        webViewPool.onApprovalCard = { req -> approvalCoordinator.handleCardDetected(req) }
+        webViewPool.onApprovalBanner = { id, label -> approvalCoordinator.handleBannerDetected(id, label) }
+        approvalCoordinator.onExecuteInWebView = { id, apId, btn -> webViewPool.executeApprovalDecision(id, apId, btn) }
+        approvalCoordinator.onExpandBannerInWebView = { id, label -> webViewPool.expandApprovalBanner(id, label) }
+        approvalCoordinator.onNotifyPending = { item -> notifications.showPendingApproval(item, hidePreviews = false) }
     }
 
     private fun runSelfTest() {

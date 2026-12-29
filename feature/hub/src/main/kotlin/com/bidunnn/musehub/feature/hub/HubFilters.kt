@@ -4,6 +4,7 @@ import com.bidunnn.musehub.core.database.AccountEntity
 
 sealed interface HubFilter {
     data object All : HubFilter
+    data object Review : HubFilter
     data object Pinned : HubFilter
     data object Sleeping : HubFilter
     data class Folder(val folderId: String) : HubFilter
@@ -16,11 +17,13 @@ object HubFilters {
         accounts: List<AccountEntity>,
         filter: HubFilter,
         query: String,
+        pendingAccountIds: Set<String> = emptySet(),
     ): List<AccountEntity> {
         val q = query.trim().lowercase()
         return accounts.filter { acc ->
             val matchesFilter = when (filter) {
                 HubFilter.All -> true
+                HubFilter.Review -> acc.id in pendingAccountIds
                 HubFilter.Pinned -> acc.isPinnedKeepAlive
                 HubFilter.Sleeping -> acc.isSleeping
                 is HubFilter.Folder -> acc.folderId == filter.folderId

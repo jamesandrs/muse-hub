@@ -2,15 +2,21 @@ package com.bidunnn.musehub.feature.hub
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bidunnn.musehub.core.automation.ApprovalCoordinator
+import com.bidunnn.musehub.core.automation.PendingApproval
+import com.bidunnn.musehub.core.automation.PendingApprovalStore
 import com.bidunnn.musehub.core.common.SlotAllocator
 import com.bidunnn.musehub.core.common.SupportedRegion
 import com.bidunnn.musehub.core.common.SupportedRegionRegistry
 import com.bidunnn.musehub.core.database.AccountDao
 import com.bidunnn.musehub.core.database.AccountEntity
+import com.bidunnn.musehub.core.database.ApprovalDecision
 import com.bidunnn.musehub.core.database.FolderDao
 import com.bidunnn.musehub.core.database.FolderEntity
 import com.bidunnn.musehub.core.database.IsolationMode
 import com.bidunnn.musehub.core.database.PendingDeletionStore
+import com.bidunnn.musehub.core.networkvpn.TunnelManager
+import com.bidunnn.musehub.core.networkvpn.TunnelState
 import com.bidunnn.musehub.core.webviewengine.WebViewPool
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
@@ -22,12 +28,17 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class RoutePillUi(val label: String, val isVerified: Boolean, val isBlocked: Boolean)
+
 data class HubUiState(
     val query: String = "",
     val filter: HubFilter = HubFilter.All,
     val allAccounts: List<AccountEntity> = emptyList(),
     val visibleAccounts: List<AccountEntity> = emptyList(),
     val warmAccounts: List<AccountEntity> = emptyList(),
+    val pendingByAccount: Map<String, PendingApproval> = emptyMap(),
+    val pendingTotal: Int = 0,
+    val routePill: RoutePillUi = RoutePillUi("No tunnel", isVerified = false, isBlocked = false),
     val folders: List<FolderEntity> = emptyList(),
     val regionPresets: List<SupportedRegion> = emptyList(),
     val showAddDialog: Boolean = false,
@@ -41,12 +52,21 @@ private data class HubControls(
     val notice: String?,
 )
 
+private data class HubLiveSignals(
+    val warmIds: Set<String>,
+    val pending: List<PendingApproval>,
+    val tunnelStates: Map<String, TunnelState>,
+)
+
 @HiltViewModel
 class HubViewModel @Inject constructor(
     private val accountDao: AccountDao,
     folderDao: FolderDao,
     private val pendingDeletionStore: PendingDeletionStore,
     private val webViewPool: WebViewPool,
+    pendingApprovalStore: PendingApprovalStore,
+    private val approvalCoordinator: ApprovalCoordinator,
+    tunnelManager: TunnelManager,
 ) : ViewModel() {
     private val registry = SupportedRegionRegistry.loadBundled()
     private val query = MutableStateFlow("")
@@ -54,19 +74,25 @@ class HubViewModel @Inject constructor(
     private val showAdd = MutableStateFlow(false)
     private val notice = MutableStateFlow<String?>(null)
     private val controls = combine(query, filter, showAdd, notice, ::HubControls)
+    private val signals = combine(webViewPool.warmAccountIds, pendingApprovalStore.items, tunnelManager.states, ::HubLiveSignals)
 
     val uiState: StateFlow<HubUiState> = combine(
         accountDao.observeAll(),
         folderDao.observeAll(),
-        webViewPool.warmAccountIds,
+        signals,
         controls,
-    ) { accounts, folders, warmIds, c ->
+    ) { accounts, folders, sig, c ->
+        val pendingMap = sig.pending.groupBy { it.request.accountId }.mapValues { it.value.first() }
+        val pill = summarizeRoute(sig.tunnelStates.values)
         HubUiState(
             query = c.query,
             filter = c.filter,
             allAccounts = accounts,
-            visibleAccounts = HubFilters.apply(accounts, c.filter, c.query),
-            warmAccounts = accounts.filter { it.id in warmIds },
+            visibleAccounts = HubFilters.apply(accounts, c.filter, c.query, pendingMap.keys),
+            warmAccounts = accounts.filter { it.id in sig.warmIds },
+            pendingByAccount = pendingMap,
+            pendingTotal = sig.pending.size,
+            routePill = pill,
             folders = folders,
             regionPresets = registry.allRegions(),
             showAddDialog = c.showAddDialog,
@@ -83,6 +109,9 @@ class HubViewModel @Inject constructor(
     fun openAddDialog() { showAdd.value = true }
     fun dismissAddDialog() { showAdd.value = false }
     fun clearNotice() { notice.value = null }
+    fun allowPending(id: String) = approvalCoordinator.resolveManually(id, ApprovalDecision.ALLOW)
+    fun alwaysPending(id: String) = approvalCoordinator.resolveManually(id, ApprovalDecision.ALWAYS_ALLOW)
+    fun denyPending(id: String) = approvalCoordinator.resolveManually(id, ApprovalDecision.DENY)
 
     fun createAccount(name: String, regionPresetId: String, mode: IsolationMode) {
         val trimmed = name.trim()
@@ -115,6 +144,10 @@ class HubViewModel @Inject constructor(
         viewModelScope.launch { accountDao.setSleeping(account.id, nextSleep) }
     }
 
+    fun toggleWatch(account: AccountEntity) {
+        viewModelScope.launch { accountDao.setWatched(account.id, !account.isWatched) }
+    }
+
     fun togglePin(account: AccountEntity) {
         if (!account.isPinnedKeepAlive && !HubFilters.canPinAnother(uiState.value.allAccounts)) {
             notice.value = "Max 4 Keep-Alive pins reached"
@@ -130,5 +163,16 @@ class HubViewModel @Inject constructor(
             accountDao.deleteById(account.id)
             notice.value = "Profile queued for cleanup on next restart"
         }
+    }
+
+    private fun summarizeRoute(states: Collection<TunnelState>): RoutePillUi {
+        val blocked = states.firstOrNull { it is TunnelState.FailedBlocked } as? TunnelState.FailedBlocked
+        if (blocked != null) return RoutePillUi("Blocked", isVerified = false, isBlocked = true)
+        val verified = states.firstOrNull { it is TunnelState.VerifiedConnected } as? TunnelState.VerifiedConnected
+        if (verified != null) return RoutePillUi("${verified.trace.countryCode} · ${verified.rttMs}ms", isVerified = true, isBlocked = false)
+        if (states.any { it is TunnelState.Connecting || it is TunnelState.Verifying }) {
+            return RoutePillUi("Verifying", isVerified = false, isBlocked = false)
+        }
+        return RoutePillUi("No tunnel", isVerified = false, isBlocked = false)
     }
 }

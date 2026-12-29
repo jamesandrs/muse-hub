@@ -1,6 +1,5 @@
 package com.bidunnn.musehub
 
-import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -50,8 +49,8 @@ class MuseHubWatchService : Service() {
             try {
                 if (watchingCount > 0) context.startForegroundService(intent)
                 else context.stopService(Intent(context, MuseHubWatchService::class.java))
-            } catch (_: ForegroundServiceStartNotAllowedException) {
-                // Android 14-16 restriction: ignore silently when not in foreground eligibility
+            } catch (_: IllegalStateException) {
+                // Covers ForegroundServiceStartNotAllowedException on API 31+ when ineligible
             } catch (_: Exception) {}
         }
     }

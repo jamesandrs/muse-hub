@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bidunnn.musehub.core.database.AccountDao
 import com.bidunnn.musehub.core.database.AccountEntity
+import com.bidunnn.musehub.core.database.AutoApproveLevel
 import com.bidunnn.musehub.core.database.DownloadRecordEntity
 import com.bidunnn.musehub.core.database.DownloadStatsDao
 import com.bidunnn.musehub.core.webviewengine.LinkTarget
@@ -91,6 +92,14 @@ class WorkspaceViewModel @Inject constructor(
     fun sleep(accountId: String) {
         webViewPool.sleep(accountId)
         viewModelScope.launch { accountDao.setSleeping(accountId, true) }
+    }
+
+    fun setAutoApproveLevel(account: AccountEntity, level: AutoApproveLevel) {
+        viewModelScope.launch { accountDao.upsert(account.copy(autoApproveLevel = level)) }
+    }
+
+    fun setWatched(account: AccountEntity, watched: Boolean) {
+        viewModelScope.launch { accountDao.setWatched(account.id, watched) }
     }
 
     fun dismissNotice() { _notice.value = null }
