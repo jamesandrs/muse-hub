@@ -241,7 +241,8 @@ class NetworkViewModel @Inject constructor(
                 is AppResult.Success -> p.value
                 is AppResult.Failure -> { toastManager.show(p.error.message, ToastSeverity.ERROR); return@launch }
             }
-            val secretRef = AccountSecretKeys.proxyCredentialRef(account.id)
+            val accountId = requireAccountId(account) ?: return@launch
+            val secretRef = AccountSecretKeys.proxyCredentialRef(accountId)
             if (!parsed.password.isNullOrEmpty() || !parsed.username.isNullOrEmpty()) {
                 secretVault.put(secretRef, "${parsed.username.orEmpty()}:${parsed.password.orEmpty()}")
             }
@@ -260,7 +261,8 @@ class NetworkViewModel @Inject constructor(
     fun connectWireGuard(account: AccountEntity, confText: String, fileName: String = _pickedConfName.value ?: "wireguard.conf") {
         if (confText.isBlank()) { toastManager.show("Pick a WireGuard .conf file first", ToastSeverity.WARNING); return }
         viewModelScope.launch {
-            val secretRef = AccountSecretKeys.confBindingRef(account.id)
+            val accountId = requireAccountId(account) ?: return@launch
+            val secretRef = AccountSecretKeys.confBindingRef(accountId)
             val saved = bindingStore.saveConf(account.id, fileName, confText)
             if (saved is AppResult.Failure) { toastManager.show(saved.error.message, ToastSeverity.ERROR); return@launch }
             _pickedConfName.value = fileName.trim().ifEmpty { "wireguard.conf" }
@@ -289,8 +291,17 @@ class NetworkViewModel @Inject constructor(
     }
 
     fun disconnect(accountId: String) {
-        tunnelManager.stopAccount(accountId)
-        viewModelScope.launch { tunnelManager.stopAllWireGuard() }
-        toastManager.show("Disconnected", ToastSeverity.INFO)
+        viewModelScope.launch {
+            tunnelManager.stopAccount(accountId)
+            toastManager.show("Disconnected", ToastSeverity.INFO)
+        }
+    }
+
+    private fun requireAccountId(account: AccountEntity): String? = when (val checked = AccountSecretKeys.requireAccountUuid(account.id)) {
+        is AppResult.Success -> checked.value
+        is AppResult.Failure -> {
+            toastManager.show(checked.error.message, ToastSeverity.ERROR)
+            null
+        }
     }
 }

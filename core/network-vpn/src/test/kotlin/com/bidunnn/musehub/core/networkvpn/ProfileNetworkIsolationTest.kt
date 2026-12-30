@@ -83,7 +83,7 @@ class ProfileNetworkIsolationTest {
         val vault = InMemorySecretVault()
         val store = ProfileNetworkBindingStore(vault)
         val warp = WarpIdentityManager(vault)
-        listOf("", "  ", "../evil", "a/b", "*", "account with space").forEach { bad ->
+        listOf("", "  ", "short", "1234567", "../evil", "a/b", "*", "account with space").forEach { bad ->
             assertTrue(AccountSecretKeys.requireAccountUuid(bad) is AppResult.Failure)
             assertTrue(store.saveConf(bad, "x.conf", "[Interface]\n[Peer]") is AppResult.Failure)
             assertTrue(store.loadActiveConf(bad) is AppResult.Failure)

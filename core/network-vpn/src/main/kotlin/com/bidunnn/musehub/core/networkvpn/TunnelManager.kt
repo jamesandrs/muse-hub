@@ -26,6 +26,7 @@ class TunnelManager @Inject constructor(
 
     private val _lastAuthError = MutableStateFlow<String?>(null)
     val lastAuthError: StateFlow<String?> = _lastAuthError.asStateFlow()
+    private var activeWireGuardAccountId: String? = null
 
     private val candidateWarpEndpoints = listOf(
         "engage.cloudflareclient.com:2408",
@@ -59,41 +60,30 @@ class TunnelManager @Inject constructor(
             AppError.Network("Could not register free Cloudflare WARP account"),
         ).also { updateState(accountId, TunnelState.FailedBlocked(target, null, it.error.message)) }
 
-        var lastBlocked: TunnelState.FailedBlocked? = null
-        var lastTraceErr: String? = null
-
-        for (ep in candidateWarpEndpoints) {
-            val conf = reg.copy(endpoint = ep).toWgQuickConfig()
-            val up = wireGuardEngine.startFromConfigText(conf)
-            if (up is AppResult.Failure) {
-                lastTraceErr = up.error.message
-                continue
-            }
-            updateState(accountId, TunnelState.Verifying)
-            delay(1_500L)
-            val evaluated = ExitVerificationGate.verifyWithRetry(
-                targetCountry = target,
-                allowAnySupported = !requireExactRegion,
-                registry = registry,
-                maxRetries = 0,
-                stallTimeoutMs = 6_000L,
-                probe = { TraceVerifier.probeThroughLocalProxy(port = 0, proxyType = Proxy.Type.DIRECT, timeoutMs = 6_000) },
-                onState = { updateState(accountId, it) },
-            )
-            when (evaluated) {
-                is TunnelState.VerifiedConnected -> return AppResult.Success(evaluated)
-                is TunnelState.FailedBlocked -> {
-                    lastBlocked = evaluated
-                    lastTraceErr = evaluated.reason
+        var endpointAttempt = 0
+        val evaluated = ExitVerificationGate.verifyWithRetry(
+            targetCountry = target,
+            allowAnySupported = !requireExactRegion,
+            registry = registry,
+            stallTimeoutMs = 9_000L,
+            probe = {
+                val ep = candidateWarpEndpoints[endpointAttempt % candidateWarpEndpoints.size]
+                endpointAttempt++
+                val conf = reg.copy(endpoint = ep).toWgQuickConfig()
+                when (val up = wireGuardEngine.startFromConfigText(conf)) {
+                    is AppResult.Failure -> AppResult.Failure(up.error)
+                    is AppResult.Success -> {
+                        markWireGuardOwner(accountId)
+                        updateState(accountId, TunnelState.Verifying)
+                        delay(1_500L)
+                        TraceVerifier.probeThroughLocalProxy(port = 0, proxyType = Proxy.Type.DIRECT, timeoutMs = 6_000)
+                    }
                 }
-                else -> Unit
-            }
-        }
-        val finalBlocked = lastBlocked ?: TunnelState.FailedBlocked(
-            target, null, lastTraceErr ?: "WARP could not verify trace on any Cloudflare endpoint",
+            },
+            onState = { updateState(accountId, it) },
         )
-        updateState(accountId, finalBlocked)
-        return AppResult.Success(finalBlocked)
+        updateState(accountId, evaluated)
+        return AppResult.Success(evaluated)
     }
 
     suspend fun resetWarpIdentity(accountId: String) {
@@ -205,6 +195,7 @@ class TunnelManager @Inject constructor(
         updateState(accountId, TunnelState.Connecting)
         return when (val up = wireGuardEngine.startFromConfigText(confText)) {
             is AppResult.Success -> {
+                markWireGuardOwner(accountId)
                 updateState(accountId, TunnelState.Verifying)
                 delay(1_500L)
                 val next = ExitVerificationGate.verifyWithRetry(
@@ -224,13 +215,20 @@ class TunnelManager @Inject constructor(
         }
     }
 
-    suspend fun stopAllWireGuard() { wireGuardEngine.stop() }
-
-    fun stopAccount(accountId: String) {
+    suspend fun stopAccount(accountId: String) {
         relays.remove(accountId)?.close()
         endpoints.remove(accountId)
         _lastAuthError.value = null
         updateState(accountId, TunnelState.Idle)
+        if (activeWireGuardAccountId == accountId) {
+            wireGuardEngine.stop()
+            activeWireGuardAccountId = null
+        }
+    }
+
+    private fun markWireGuardOwner(accountId: String) {
+        activeWireGuardAccountId?.takeIf { it != accountId }?.let { updateState(it, TunnelState.Idle) }
+        activeWireGuardAccountId = accountId
     }
 
     private fun updateState(accountId: String, state: TunnelState) {

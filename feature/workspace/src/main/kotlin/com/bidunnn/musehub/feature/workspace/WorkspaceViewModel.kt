@@ -80,8 +80,7 @@ class WorkspaceViewModel @Inject constructor(
 
     init {
         webViewPool.shouldBlockEgress = { id ->
-            val st = tunnelManager.stateFor(id)
-            st is TunnelState.FailedBlocked || st is TunnelState.Connecting || st is TunnelState.Verifying
+            tunnelManager.stateFor(id).blocksWebViewEgress
         }
         webViewPool.onUrlChanged = { id, url ->
             viewModelScope.launch {

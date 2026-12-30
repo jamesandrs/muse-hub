@@ -30,14 +30,14 @@ class WarpIdentityAndScannerTest {
     @Test fun isolatesAndResetsPerAccountWarpIdentitiesIndependently() = runTest {
         val vault = InMemorySecretVault()
         val mgr = WarpIdentityManager(vault)
-        mgr.saveIdentity("acc_a", WarpIdentityRecord(deviceTag = "A1", privateKey = "privA", endpoint = "engage.cloudflareclient.com:2408"))
-        mgr.saveIdentity("acc_b", WarpIdentityRecord(deviceTag = "B2", privateKey = "privB", endpoint = "engage.cloudflareclient.com:2408"))
-        assertNotNull(mgr.loadIdentity("acc_a"))
-        assertNotNull(mgr.loadIdentity("acc_b"))
+        mgr.saveIdentity("account_a", WarpIdentityRecord(deviceTag = "A1", privateKey = "privA", endpoint = "engage.cloudflareclient.com:2408"))
+        mgr.saveIdentity("account_b", WarpIdentityRecord(deviceTag = "B2", privateKey = "privB", endpoint = "engage.cloudflareclient.com:2408"))
+        assertNotNull(mgr.loadIdentity("account_a"))
+        assertNotNull(mgr.loadIdentity("account_b"))
 
-        mgr.resetIdentity("acc_a")
-        assertNull(mgr.loadIdentity("acc_a"))
-        assertEquals("B2", mgr.loadIdentity("acc_b")?.deviceTag)
+        mgr.resetIdentity("account_a")
+        assertNull(mgr.loadIdentity("account_a"))
+        assertEquals("B2", mgr.loadIdentity("account_b")?.deviceTag)
     }
 
     @Test fun ranksWarpEndpointsByRttAndSupportedCountry() {

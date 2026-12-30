@@ -4,7 +4,7 @@ import com.bidunnn.musehub.core.common.AppError
 import com.bidunnn.musehub.core.common.AppResult
 
 object AccountSecretKeys {
-    private val accountIdRegex = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+    private val accountIdRegex = Regex("^[A-Za-z0-9._-]{8,64}$")
 
     fun requireAccountUuid(raw: String): AppResult<String> {
         val trimmed = raw.trim()
