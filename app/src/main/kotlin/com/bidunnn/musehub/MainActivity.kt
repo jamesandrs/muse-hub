@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
             val flagSecure by prefs.flagSecureEnabled.collectAsStateWithLifecycle(initialValue = false)
             val hidePreviews by prefs.hideNotificationPreviews.collectAsStateWithLifecycle(initialValue = false)
             val biometricPref by prefs.biometricLockEnabled.collectAsStateWithLifecycle(initialValue = null)
+            val firstStartupRequested by prefs.firstStartupPermissionsRequested.collectAsStateWithLifecycle(initialValue = null)
             val pendingItems by pendingApprovalStore.items.collectAsStateWithLifecycle()
             var unlocked by remember { mutableStateOf(false) }
             var autoPrompted by remember { mutableStateOf(false) }
@@ -148,7 +149,7 @@ class MainActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize()) {
                     when {
                         !capabilities.multiProfile -> UnsupportedWebViewScreen(capabilities.providerVersion, ::openWebViewStore)
-                        !deletionsDrained || biometricPref == null -> Box(Modifier.fillMaxSize().background(colors.bgCanvas))
+                        !deletionsDrained || biometricPref == null || firstStartupRequested == null -> Box(Modifier.fillMaxSize().background(colors.bgCanvas))
                         biometricPref == true && !unlocked -> Box(Modifier.fillMaxSize().background(colors.bgCanvas).padding(24.dp), contentAlignment = Alignment.Center) {
                             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp)).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("Muse Hub locked", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary)
@@ -158,6 +159,9 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        firstStartupRequested == false -> FirstStartupPermissionsFlow(
+                            onComplete = { lifecycleScope.launch { prefs.setFirstStartupPermissionsRequested(true) } },
+                        )
                         else -> MuseHubAppShell(
                             themeMode = themeMode,
                             flagSecureEnabled = flagSecure,

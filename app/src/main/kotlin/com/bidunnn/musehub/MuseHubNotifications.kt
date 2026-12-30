@@ -33,9 +33,7 @@ class MuseHubNotifications @Inject constructor(
         ).forEach(nm::createNotificationChannel)
     }
 
-    fun canPost(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    fun canPost(): Boolean = canPost(context)
 
     fun showPendingApproval(item: PendingApproval, hidePreviews: Boolean = false) {
         if (!canPost()) return
@@ -117,5 +115,9 @@ class MuseHubNotifications @Inject constructor(
         const val EXTRA_DECISION = "decision"
         const val EXTRA_OPEN_ACCOUNT_ID = "open_account_id"
         const val WATCH_NOTIF_ID = 4001
+
+        fun canPost(context: Context): Boolean =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     }
 }
