@@ -24,6 +24,13 @@ class ApprovalRuleValidatorTest {
     }
 
     @Test
+    fun allowsConnectorReadRulesWhileHardBlockingSensitiveCategories() {
+        assertFalse(ApprovalRuleValidator.isHardBlocked(ApprovalCategory.CONNECTOR_READ))
+        val res = ApprovalRuleValidator.normalizeAndValidate(ApprovalCategory.CONNECTOR_READ, "GitHub.com")
+        assertEquals("github.com", (res as AppResult.Success).value)
+    }
+
+    @Test
     fun normalizesValidHostAndRejectsWildcardsOrSchemes() {
         val ok = ApprovalRuleValidator.normalizeAndValidate(ApprovalCategory.UPLOAD, "  DOCS.Google.Com  ")
         assertEquals("docs.google.com", (ok as AppResult.Success).value)

@@ -174,7 +174,7 @@ fun HubRoute(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                QuotaRingAvatar(acc.displayName, acc.quotaWeeklyPercent, false, AvatarPalette[Math.floorMod(acc.sortOrder, AvatarPalette.size)], size = 28.dp)
+                                QuotaRingAvatar(acc.displayName, acc.quotaWeeklyPercent, false, AvatarPalette[Math.floorMod(acc.sortOrder, AvatarPalette.size)], size = 28.dp, avatarUri = acc.avatarUri)
                                 Text(acc.displayName, style = MuseHubTextStyles.Control, color = colors.textPrimary, maxLines = 1, modifier = Modifier.weight(1f))
                             }
                             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(colors.bgWell).padding(horizontal = 8.dp, vertical = 6.dp)) {
@@ -190,7 +190,23 @@ fun HubRoute(
                 }
             }
         }
-        if (state.visibleAccounts.isEmpty()) {
+        if (!state.accountsLoaded) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(colors.bgSurface)
+                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Loading profiles", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+                    Text("Restoring account state.", style = MuseHubTextStyles.Body, color = colors.textSecondary)
+                }
+            }
+        } else if (state.visibleAccounts.isEmpty()) {
             item {
                 Column(
                     modifier = Modifier
@@ -349,7 +365,7 @@ private fun AccountRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            QuotaRingAvatar(account.displayName, account.quotaWeeklyPercent, account.isSleeping, tint, size = 40.dp)
+            QuotaRingAvatar(account.displayName, account.quotaWeeklyPercent, account.isSleeping, tint, size = 40.dp, avatarUri = account.avatarUri)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(account.displayName, style = MuseHubTextStyles.RowTitle, color = if (account.isSleeping) colors.textTertiary else colors.textPrimary, maxLines = 1)
@@ -357,7 +373,7 @@ private fun AccountRow(
                 }
                 val modeTag = if (account.isolationMode == IsolationMode.DEDICATED_SLOT) "Slot ${account.assignedSlotIndex ?: 1}" else "Shared"
                 val watchTag = if (account.isWatched && !account.isSleeping) " · Watch" else ""
-                val authTag = when (account.lastAuthState) { AuthState.LOGGED_IN -> "Signed in"; AuthState.LOGGED_OUT -> "Sign in"; AuthState.UNKNOWN -> "Ready" }
+                val authTag = when (account.lastAuthState) { AuthState.LOGGED_IN -> "Signed in"; AuthState.LOGGED_OUT -> "Sign in"; AuthState.UNKNOWN -> "Checking" }
                 Text("${account.regionPresetId.uppercase()} · $modeTag · ${if (account.isSleeping) "Sleeping" else authTag}$watchTag", style = MuseHubTextStyles.Meta, color = colors.textTertiary, maxLines = 1)
             }
             Box(Modifier.heightIn(min = 48.dp).clickable(onClick = onToggleSleep), contentAlignment = Alignment.Center) {

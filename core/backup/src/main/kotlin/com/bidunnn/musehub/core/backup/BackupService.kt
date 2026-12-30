@@ -7,6 +7,7 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
+import com.bidunnn.musehub.core.automation.ApprovalLevelCache
 import com.bidunnn.musehub.core.common.AppError
 import com.bidunnn.musehub.core.common.AppResult
 import com.bidunnn.musehub.core.database.AccountEntity
@@ -35,6 +36,7 @@ class BackupService @Inject constructor(
     @ApplicationContext private val context: Context,
     private val database: MuseHubDatabase,
     private val secretVault: SecretVault,
+    private val levelCache: ApprovalLevelCache,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -88,6 +90,7 @@ class BackupService @Inject constructor(
             is AppResult.Failure -> return@withContext p
         }
         withContext(Dispatchers.IO) {
+            (existingAccounts.map { it.id } + plan.accountsToUpsert.map { it.id }).forEach(levelCache::clear)
             database.withTransaction {
                 if (mode == RestoreMode.REPLACE) {
                     existingAccounts.forEach { acc ->

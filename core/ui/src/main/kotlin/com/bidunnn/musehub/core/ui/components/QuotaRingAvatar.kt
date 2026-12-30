@@ -1,6 +1,7 @@
 package com.bidunnn.musehub.core.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -8,12 +9,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -31,8 +34,10 @@ fun QuotaRingAvatar(
     avatarTint: Color,
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
+    avatarUri: String? = null,
 ) {
     val colors = MuseHubTheme.colors
+    val photo = remember(avatarUri) { AvatarDataUrl.decodeOrNull(avatarUri) }
     val clamped = quotaPercent?.coerceIn(0, 100)
     val ringColor = when {
         isSleeping || clamped == null -> colors.borderStrong
@@ -61,7 +66,16 @@ fun QuotaRingAvatar(
                 .background(avatarTint),
             contentAlignment = Alignment.Center,
         ) {
-            Text(text = initials, color = Color.White, fontSize = (size.value * 0.30f).sp, fontWeight = FontWeight.SemiBold)
+            if (photo != null) {
+                Image(
+                    bitmap = photo,
+                    contentDescription = null,
+                    modifier = Modifier.matchParentSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Text(text = initials, color = Color.White, fontSize = (size.value * 0.30f).sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }

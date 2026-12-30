@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -33,6 +35,7 @@ data class RoutePillUi(val label: String, val isVerified: Boolean, val isBlocked
 data class HubUiState(
     val query: String = "",
     val filter: HubFilter = HubFilter.All,
+    val accountsLoaded: Boolean = false,
     val allAccounts: List<AccountEntity> = emptyList(),
     val visibleAccounts: List<AccountEntity> = emptyList(),
     val warmAccounts: List<AccountEntity> = emptyList(),
@@ -75,18 +78,21 @@ class HubViewModel @Inject constructor(
     private val notice = MutableStateFlow<String?>(null)
     private val controls = combine(query, filter, showAdd, notice, ::HubControls)
     private val signals = combine(webViewPool.warmAccountIds, pendingApprovalStore.items, tunnelManager.states, ::HubLiveSignals)
+    private val accountsLoaded = accountDao.observeAll().map { true }.onStart { emit(false) }
 
     val uiState: StateFlow<HubUiState> = combine(
         accountDao.observeAll(),
         folderDao.observeAll(),
         signals,
         controls,
-    ) { accounts, folders, sig, c ->
+        accountsLoaded,
+    ) { accounts, folders, sig, c, loaded ->
         val pendingMap = sig.pending.groupBy { it.request.accountId }.mapValues { it.value.first() }
         val pill = summarizeRoute(sig.tunnelStates.values)
         HubUiState(
             query = c.query,
             filter = c.filter,
+            accountsLoaded = loaded,
             allAccounts = accounts,
             visibleAccounts = HubFilters.apply(accounts, c.filter, c.query, pendingMap.keys),
             warmAccounts = accounts.filter { it.id in sig.warmIds },
@@ -158,6 +164,7 @@ class HubViewModel @Inject constructor(
 
     fun requestDelete(account: AccountEntity) {
         webViewPool.sleep(account.id)
+        approvalCoordinator.clearCachedLevel(account.id)
         viewModelScope.launch {
             pendingDeletionStore.enqueue(account.profileKey)
             accountDao.deleteById(account.id)

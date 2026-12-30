@@ -86,4 +86,27 @@ class ApprovalPolicyEngineTest {
         val r3 = ApprovalPolicyEngine.evaluate(req(buttons = listOf(ButtonOption.ALLOW_ONCE)), AutoApproveLevel.L3_AUTO, emptyList()) as DecisionOutcome.AutoApprove
         assertEquals(ButtonOption.ALLOW_ONCE, r3.chosenButton)
     }
+
+    @Test fun connectorReadParticipatesInL2TrustAndL3Auto() {
+        val l2 = ApprovalPolicyEngine.evaluate(
+            req(category = ApprovalCategory.CONNECTOR_READ, host = "github.com", summary = "List issues on GitHub? Allow Deny"),
+            AutoApproveLevel.L2_TRUST,
+            listOf(rule("github.com", category = ApprovalCategory.CONNECTOR_READ)),
+        )
+        assertTrue(l2 is DecisionOutcome.AutoApprove)
+
+        val l2Untrusted = ApprovalPolicyEngine.evaluate(
+            req(category = ApprovalCategory.CONNECTOR_READ, host = "github.com"),
+            AutoApproveLevel.L2_TRUST,
+            emptyList(),
+        )
+        assertTrue(l2Untrusted is DecisionOutcome.NotifyOnly)
+
+        val l3 = ApprovalPolicyEngine.evaluate(
+            req(category = ApprovalCategory.CONNECTOR_READ, host = "github.com"),
+            AutoApproveLevel.L3_AUTO,
+            emptyList(),
+        )
+        assertTrue(l3 is DecisionOutcome.AutoApprove)
+    }
 }

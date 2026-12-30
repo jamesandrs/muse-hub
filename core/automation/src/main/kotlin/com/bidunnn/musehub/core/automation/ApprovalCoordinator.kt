@@ -8,6 +8,7 @@ import com.bidunnn.musehub.core.database.ApprovalRuleEntity
 import com.bidunnn.musehub.core.database.ApprovalRuleValidator
 import com.bidunnn.musehub.core.database.ApprovalSource
 import com.bidunnn.musehub.core.database.AuditEventEntity
+import com.bidunnn.musehub.core.database.AutoApproveLevel
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -21,6 +22,7 @@ class ApprovalCoordinator @Inject constructor(
     private val accountDao: AccountDao,
     private val approvalDao: ApprovalDao,
     private val pendingStore: PendingApprovalStore,
+    private val levelCache: ApprovalLevelCache,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cooldowns = CooldownTracker()
@@ -35,7 +37,8 @@ class ApprovalCoordinator @Inject constructor(
         scope.launch {
             val account = accountDao.getById(request.accountId) ?: return@launch
             val rules = approvalDao.getRules(request.accountId)
-            when (val outcome = ApprovalPolicyEngine.evaluate(request, account.autoApproveLevel, rules)) {
+            val level = levelCache.current(request.accountId, account.autoApproveLevel)
+            when (val outcome = ApprovalPolicyEngine.evaluate(request, level, rules)) {
                 is DecisionOutcome.AutoApprove -> {
                     pendingStore.remove(request.approvalId)
                     val src = if (outcome.tierLabel == "AUTO_L3") ApprovalSource.AUTO_L3 else ApprovalSource.AUTO_L2
@@ -62,6 +65,19 @@ class ApprovalCoordinator @Inject constructor(
                 }
             }
         }
+    }
+
+    fun setAutoApproveLevel(accountId: String, level: AutoApproveLevel) {
+        levelCache.set(accountId, level)
+        reevaluatePendingForAccount(accountId)
+    }
+
+    fun onAutoApproveLevelPersisted(accountId: String, level: AutoApproveLevel) {
+        levelCache.clearIfMatches(accountId, level)
+    }
+
+    fun clearCachedLevel(accountId: String) {
+        levelCache.clear(accountId)
     }
 
     fun reevaluatePendingForAccount(accountId: String) {

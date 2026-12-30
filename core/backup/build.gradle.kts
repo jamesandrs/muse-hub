@@ -19,6 +19,7 @@ android {
 
 dependencies {
     implementation(project(":core:common"))
+    implementation(project(":core:automation"))
     implementation(project(":core:database"))
     implementation(project(":core:security"))
     implementation(libs.androidx.room.runtime)

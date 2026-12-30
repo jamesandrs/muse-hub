@@ -93,6 +93,7 @@ fun WorkspaceRoute(
     val colors = MuseHubTheme.colors
     val context = LocalContext.current
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
+    val accountsLoaded by viewModel.accountsLoaded.collectAsStateWithLifecycle()
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val quickPrompts by viewModel.quickPrompts.collectAsStateWithLifecycle()
     val warmIds by viewModel.warmIds.collectAsStateWithLifecycle()
@@ -156,7 +157,7 @@ fun WorkspaceRoute(
             }
             Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable { showQuickSheet = true }.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (account != null) {
-                    QuotaRingAvatar(account.displayName, account.quotaWeeklyPercent, account.isSleeping, WorkspacePalette[Math.floorMod(account.sortOrder, WorkspacePalette.size)], size = 30.dp)
+                    QuotaRingAvatar(account.displayName, account.quotaWeeklyPercent, account.isSleeping, WorkspacePalette[Math.floorMod(account.sortOrder, WorkspacePalette.size)], size = 30.dp, avatarUri = account.avatarUri)
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(account.displayName, style = MuseHubTextStyles.RowTitle, color = colors.textPrimary, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
@@ -217,6 +218,7 @@ fun WorkspaceRoute(
                 onOpenNetwork = onOpenNetwork,
                 onSleepProfile = { viewModel.sleep(accountId); onBackHome() },
             )
+            !accountsLoaded -> WorkspaceMessageCard("Loading profile", "Restoring account state.")
             accountId == "split" -> SplitMonitorContent(
                 accounts = accounts,
                 tunnelStates = tunnelStates,
@@ -240,7 +242,7 @@ fun WorkspaceRoute(
                             wv.resumeTimers()
                             wv
                         },
-                        update = { wv -> wv.onResume(); wv.resumeTimers() },
+                        update = { wv -> wv.onResume(); wv.resumeTimers(); viewModel.setDarkMode(accountId, isDark) },
                     )
                 }
             }
@@ -344,7 +346,7 @@ private fun QuickAccountSheetContent(
                 val isCurrent = acc.id == current.id
                 val isWarm = acc.id in warmIds
                 Column(Modifier.clickable { onSwitch(acc.id) }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    QuotaRingAvatar(acc.displayName, acc.quotaWeeklyPercent, acc.isSleeping && !isWarm, WorkspacePalette[Math.floorMod(acc.sortOrder, WorkspacePalette.size)], size = 42.dp)
+                    QuotaRingAvatar(acc.displayName, acc.quotaWeeklyPercent, acc.isSleeping && !isWarm, WorkspacePalette[Math.floorMod(acc.sortOrder, WorkspacePalette.size)], size = 42.dp, avatarUri = acc.avatarUri)
                     Text(acc.displayName.take(8), style = if (isCurrent) MuseHubTextStyles.Control else MuseHubTextStyles.Meta, color = if (isCurrent) colors.textPrimary else colors.textSecondary)
                 }
             }

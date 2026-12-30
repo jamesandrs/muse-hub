@@ -52,6 +52,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import org.json.JSONObject
+import org.json.JSONTokener
 
 @Singleton
 class WebViewPool @Inject constructor(
@@ -72,6 +74,8 @@ class WebViewPool @Inject constructor(
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val regionRegistry = SupportedRegionRegistry.loadBundled()
     private val json = Json { ignoreUnknownKeys = true }
+    private val lastAuthStates = mutableMapOf<String, AuthState>()
+    private val lastAvatarUrls = mutableMapOf<String, String>()
     private val stateDir: File get() = File(appContext.noBackupFilesDir, "webstate").also { it.mkdirs() }
 
     private val _warmAccountIds = MutableStateFlow<Set<String>>(emptySet())
@@ -88,6 +92,7 @@ class WebViewPool @Inject constructor(
 
     var onUrlChanged: ((accountId: String, url: String) -> Unit)? = null
     var onAuthState: ((accountId: String, state: AuthState) -> Unit)? = null
+    var onAvatar: ((accountId: String, dataUrl: String) -> Unit)? = null
     var onExternalUrl: ((accountId: String, target: LinkTarget, url: String) -> Unit)? = null
     var onGoogleSsoBlocked: ((accountId: String, url: String) -> Unit)? = null
     var onDownloadComplete: ((accountId: String, record: DownloadRecordEntity) -> Unit)? = null
@@ -110,6 +115,7 @@ class WebViewPool @Inject constructor(
         entries[account.id]?.let { existing ->
             existing.wrapper.baseContext = hostContext
             existing.webView.setBackgroundColor(canvasColorInt)
+            applyDarkening(existing.webView, isDark)
             existing.webView.onResume()
             existing.webView.resumeTimers()
             existing.state = existing.state.copy(isVisible = true, lastUsedEpochMs = now, isPinnedKeepAlive = account.isPinnedKeepAlive)
@@ -123,6 +129,7 @@ class WebViewPool @Inject constructor(
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setBackgroundColor(canvasColorInt)
             configureDefaults(this)
+            applyDarkening(this, isDark)
         }
         val profile = ProfileStore.getInstance().getOrCreateProfile(account.profileKey)
         WebViewCompat.setProfile(webView, profile.name)
@@ -241,6 +248,16 @@ class WebViewPool @Inject constructor(
     }
 
     @UiThread
+    fun setAutoApproveLevel(accountId: String, enabled: Boolean) {
+        mainHandler.post { entries[accountId]?.let { ApprovalBridge.updateAutoApprove(it.webView, enabled) } }
+    }
+
+    @UiThread
+    fun setDarkMode(accountId: String, isDark: Boolean) {
+        mainHandler.post { entries[accountId]?.let { applyDarkening(it.webView, isDark) } }
+    }
+
+    @UiThread
     fun expandApprovalBanner(accountId: String, label: String) {
         mainHandler.post { entries[accountId]?.let { ApprovalBridge.expandBanner(it.webView, label) } }
     }
@@ -262,6 +279,8 @@ class WebViewPool @Inject constructor(
     @UiThread
     fun sleep(accountId: String) {
         val entry = entries.remove(accountId) ?: return
+        lastAuthStates.remove(accountId)
+        lastAvatarUrls.remove(accountId)
         saveSnapshot(accountId, entry.webView)
         flushCookies(entry.webView)
         entry.webView.destroy()
@@ -341,10 +360,16 @@ class WebViewPool @Inject constructor(
             _loadingProgress.value = _loadingProgress.value.toMutableMap().apply { put(accountId, 100) }
             _currentUrls.value = _currentUrls.value.toMutableMap().apply { put(accountId, url) }
             profile.cookieManager.flush()
-            if (url.startsWith("https://muse.ai")) onUrlChanged?.invoke(accountId, url)
+            val isMuse = url.startsWith("https://muse.ai")
+            if (isMuse) onUrlChanged?.invoke(accountId, url)
             val cookies = profile.cookieManager.getCookie("https://muse.ai")
-            onAuthState?.invoke(accountId, CookieAuthProbe.evaluateCookieHeader(cookies))
-            if (url.startsWith("https://muse.ai")) ApprovalBridge.rescan(view)
+            val cookieAuth = CookieAuthProbe.evaluateCookieHeader(cookies)
+            if (isMuse) {
+                ApprovalBridge.rescan(view)
+                probePageState(view, accountId, profile, attempt = 0)
+            } else {
+                emitAuthState(accountId, AuthSignal.evaluate(cookieAuth, null))
+            }
         }
     }
 
@@ -376,6 +401,54 @@ class WebViewPool @Inject constructor(
             resultMsg.sendToTarget()
             return true
         }
+    }
+
+    private fun emitAuthState(accountId: String, state: AuthState) {
+        if (lastAuthStates[accountId] == state) return
+        lastAuthStates[accountId] = state
+        onAuthState?.invoke(accountId, state)
+    }
+
+    private fun probePageState(view: WebView, accountId: String, profile: Profile, attempt: Int) {
+        val cookies = profile.cookieManager.getCookie("https://muse.ai")
+        val cookieAuth = CookieAuthProbe.evaluateCookieHeader(cookies)
+        view.evaluateJavascript(AvatarProbeScript.build()) { avatarRaw ->
+            val data = parseJsJsonObject(avatarRaw)?.optString("avatar").orEmpty()
+            val avatarCaptured = data.startsWith("data:image/")
+            if (avatarCaptured && lastAvatarUrls[accountId] != data) {
+                lastAvatarUrls[accountId] = data
+                onAvatar?.invoke(accountId, data)
+            }
+            view.evaluateJavascript(AuthProbeScript.build()) { authRaw ->
+                val obj = parseJsJsonObject(authRaw)
+                val signals = obj?.let {
+                    PageSignals(
+                        hasLoginPane = it.optBoolean("login"),
+                        hasChatComposer = it.optBoolean("chat"),
+                    )
+                }
+                val auth = AuthSignal.evaluate(cookieAuth, signals)
+                emitAuthState(accountId, auth)
+                if (PageProbePolicy.shouldRetry(attempt, auth, avatarCaptured)) {
+                    mainHandler.postDelayed({
+                        if (entries[accountId]?.webView === view) {
+                            probePageState(view, accountId, profile, attempt + 1)
+                        }
+                    }, PageProbePolicy.RETRY_DELAY_MS)
+                }
+            }
+        }
+    }
+
+    private fun parseJsJsonObject(raw: String?): JSONObject? {
+        if (raw.isNullOrBlank() || raw == "null") return null
+        return runCatching {
+            when (val value = JSONTokener(raw).nextValue()) {
+                is JSONObject -> value
+                is String -> JSONObject(value)
+                else -> null
+            }
+        }.getOrNull()
     }
 
     private fun updateDownloadCount(accountId: String, count: Int) {
@@ -412,8 +485,11 @@ class WebViewPool @Inject constructor(
         s.javaScriptCanOpenWindowsAutomatically = true
         s.mediaPlaybackRequiresUserGesture = false
         s.userAgentString = s.userAgentString.replace("; wv", "")
+    }
+
+    private fun applyDarkening(webView: WebView, isDark: Boolean) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, false)
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, WebViewTheme.algorithmicDarkeningAllowed(isDark))
         }
     }
 

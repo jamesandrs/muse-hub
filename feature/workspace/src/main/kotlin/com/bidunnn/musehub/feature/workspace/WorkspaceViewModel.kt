@@ -29,6 +29,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,6 +50,11 @@ class WorkspaceViewModel @Inject constructor(
 ) : ViewModel() {
     val accounts: StateFlow<List<AccountEntity>> = accountDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val accountsLoaded: StateFlow<Boolean> = accountDao.observeAll()
+        .map { true }
+        .onStart { emit(false) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val quickPrompts: StateFlow<List<SkillPromptEntity>> = vaultDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -81,6 +88,9 @@ class WorkspaceViewModel @Inject constructor(
         webViewPool.onAuthState = { id, state ->
             viewModelScope.launch { accountDao.updateAuthState(id, state) }
         }
+        webViewPool.onAvatar = { id, dataUrl ->
+            viewModelScope.launch { accountDao.updateAvatar(id, dataUrl) }
+        }
         webViewPool.onExternalUrl = { _, target, url ->
             _externalPrompt.value = ExternalLinkPrompt(url = url, isGoogleSso = target == LinkTarget.GOOGLE_SSO)
         }
@@ -100,14 +110,17 @@ class WorkspaceViewModel @Inject constructor(
         return webViewPool.acquire(account, hostContext, canvasColorInt, isDark)
     }
 
+    fun setDarkMode(accountId: String, isDark: Boolean) { webViewPool.setDarkMode(accountId, isDark) }
     fun reload(accountId: String) { webViewPool.reload(accountId) }
     fun goHome(accountId: String) { webViewPool.clearSnapshotAndGoHome(accountId) }
     fun park(accountId: String) { webViewPool.park(accountId) }
     fun sleep(accountId: String) { webViewPool.sleep(accountId); viewModelScope.launch { accountDao.setSleeping(accountId, true) } }
     fun setAutoApproveLevel(account: AccountEntity, level: AutoApproveLevel) {
+        approvalCoordinator.setAutoApproveLevel(account.id, level)
+        webViewPool.setAutoApproveLevel(account.id, level != AutoApproveLevel.L0_OFF)
         viewModelScope.launch {
             accountDao.upsert(account.copy(autoApproveLevel = level))
-            approvalCoordinator.reevaluatePendingForAccount(account.id)
+            approvalCoordinator.onAutoApproveLevelPersisted(account.id, level)
         }
     }
     fun setWatched(account: AccountEntity, watched: Boolean) {

@@ -75,6 +75,11 @@ object ApprovalBridge {
     }
 
     @UiThread
+    fun updateAutoApprove(webView: WebView, enabled: Boolean) {
+        webView.evaluateJavascript("window.__mhSetAutoApprove && window.__mhSetAutoApprove($enabled);", null)
+    }
+
+    @UiThread
     fun expandBanner(webView: WebView, label: String) {
         val lblJs = json.encodeToString(label)
         webView.evaluateJavascript("window.__mhExpandBanner && window.__mhExpandBanner($lblJs);", null)

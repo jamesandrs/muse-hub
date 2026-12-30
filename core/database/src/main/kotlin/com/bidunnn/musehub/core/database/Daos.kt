@@ -44,6 +44,9 @@ interface AccountDao {
 
     @Query("UPDATE accounts SET lastAuthState = :state WHERE id = :id")
     suspend fun updateAuthState(id: String, state: AuthState)
+
+    @Query("UPDATE accounts SET avatarUri = :avatarUri WHERE id = :id")
+    suspend fun updateAvatar(id: String, avatarUri: String?)
 }
 
 @Dao

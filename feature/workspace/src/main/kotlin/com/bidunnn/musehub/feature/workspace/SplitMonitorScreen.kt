@@ -169,6 +169,7 @@ private fun SplitPane(
                             (wv.parent as? ViewGroup)?.removeView(wv)
                             wv
                         },
+                        update = { wv -> viewModel.setDarkMode(account.id, isDark) },
                     )
                 }
             }
