@@ -52,7 +52,6 @@ fun VaultRoute(
 ) {
     val colors = MuseHubTheme.colors
     val items by viewModel.items.collectAsStateWithLifecycle()
-    val notice by viewModel.notice.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
     var tab by remember { mutableIntStateOf(0) }
     var showAdd by remember { mutableStateOf(false) }
@@ -83,14 +82,6 @@ fun VaultRoute(
                     Box(Modifier.size(36.dp).clip(CircleShape).background(colors.ctaContainer), contentAlignment = Alignment.Center) {
                         MusePlusIcon(tint = colors.ctaOnContainer, size = 16.dp)
                     }
-                }
-            }
-        }
-        notice?.let { msg ->
-            item {
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(msg, style = MuseHubTextStyles.Meta, color = colors.textSecondary, modifier = Modifier.weight(1f))
-                    Text("Dismiss", style = MuseHubTextStyles.Control, color = colors.textPrimary, modifier = Modifier.clickable(onClick = viewModel::clearNotice).padding(start = 8.dp))
                 }
             }
         }

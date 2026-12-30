@@ -42,6 +42,8 @@ import com.bidunnn.musehub.core.automation.ApprovalCoordinator
 import com.bidunnn.musehub.core.automation.PendingApprovalStore
 import com.bidunnn.musehub.core.database.AccountDao
 import com.bidunnn.musehub.core.security.PrivacyWindowHelper
+import com.bidunnn.musehub.core.ui.feedback.ToastHost
+import com.bidunnn.musehub.core.ui.feedback.ToastManager
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
 import com.bidunnn.musehub.core.ui.theme.ThemeMode
@@ -62,6 +64,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var pendingApprovalStore: PendingApprovalStore
     @Inject lateinit var accountDao: AccountDao
     @Inject lateinit var notifications: MuseHubNotifications
+    @Inject lateinit var toastManager: ToastManager
 
     private var deletionsDrained by mutableStateOf(false)
     private var isolationLabel by mutableStateOf("Run test")
@@ -142,34 +145,37 @@ class MainActivity : ComponentActivity() {
 
             MuseHubTheme(themeMode = themeMode) {
                 val colors = MuseHubTheme.colors
-                when {
-                    !capabilities.multiProfile -> UnsupportedWebViewScreen(capabilities.providerVersion, ::openWebViewStore)
-                    !deletionsDrained || biometricPref == null -> Box(Modifier.fillMaxSize().background(colors.bgCanvas))
-                    biometricPref == true && !unlocked -> Box(Modifier.fillMaxSize().background(colors.bgCanvas).padding(24.dp), contentAlignment = Alignment.Center) {
-                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp)).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Muse Hub locked", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary)
-                            lockError?.let { Text(it, style = MuseHubTextStyles.Meta, color = colors.statusDanger) }
-                            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(colors.ctaContainer).clickable(onClick = triggerUnlock), contentAlignment = Alignment.Center) {
-                                Text("Unlock", style = MuseHubTextStyles.Control, color = colors.ctaOnContainer)
+                Box(Modifier.fillMaxSize()) {
+                    when {
+                        !capabilities.multiProfile -> UnsupportedWebViewScreen(capabilities.providerVersion, ::openWebViewStore)
+                        !deletionsDrained || biometricPref == null -> Box(Modifier.fillMaxSize().background(colors.bgCanvas))
+                        biometricPref == true && !unlocked -> Box(Modifier.fillMaxSize().background(colors.bgCanvas).padding(24.dp), contentAlignment = Alignment.Center) {
+                            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp)).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Muse Hub locked", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary)
+                                lockError?.let { Text(it, style = MuseHubTextStyles.Meta, color = colors.statusDanger) }
+                                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(colors.ctaContainer).clickable(onClick = triggerUnlock), contentAlignment = Alignment.Center) {
+                                    Text("Unlock", style = MuseHubTextStyles.Control, color = colors.ctaOnContainer)
+                                }
                             }
                         }
+                        else -> MuseHubAppShell(
+                            themeMode = themeMode,
+                            flagSecureEnabled = flagSecure,
+                            hideNotificationPreviews = hidePreviews,
+                            biometricLockEnabled = biometricPref == true,
+                            pendingCount = pendingItems.size,
+                            deepLinkAccountId = deepLinkAccountId,
+                            onDeepLinkConsumed = { deepLinkAccountId = null },
+                            isolationStatusLabel = isolationLabel,
+                            isolationPassed = isolationPassed,
+                            onThemeChange = { mode -> lifecycleScope.launch { prefs.setThemeMode(mode) } },
+                            onFlagSecureChange = { enabled -> lifecycleScope.launch { prefs.setFlagSecure(enabled) } },
+                            onHidePreviewsChange = { enabled -> lifecycleScope.launch { prefs.setHidePreviews(enabled) } },
+                            onBiometricLockChange = { enabled -> lifecycleScope.launch { prefs.setBiometricLock(enabled); if (!enabled) unlocked = true } },
+                            onRunIsolationSelfTest = ::runSelfTest,
+                        )
                     }
-                    else -> MuseHubAppShell(
-                        themeMode = themeMode,
-                        flagSecureEnabled = flagSecure,
-                        hideNotificationPreviews = hidePreviews,
-                        biometricLockEnabled = biometricPref == true,
-                        pendingCount = pendingItems.size,
-                        deepLinkAccountId = deepLinkAccountId,
-                        onDeepLinkConsumed = { deepLinkAccountId = null },
-                        isolationStatusLabel = isolationLabel,
-                        isolationPassed = isolationPassed,
-                        onThemeChange = { mode -> lifecycleScope.launch { prefs.setThemeMode(mode) } },
-                        onFlagSecureChange = { enabled -> lifecycleScope.launch { prefs.setFlagSecure(enabled) } },
-                        onHidePreviewsChange = { enabled -> lifecycleScope.launch { prefs.setHidePreviews(enabled) } },
-                        onBiometricLockChange = { enabled -> lifecycleScope.launch { prefs.setBiometricLock(enabled); if (!enabled) unlocked = true } },
-                        onRunIsolationSelfTest = ::runSelfTest,
-                    )
+                    ToastHost(toastManager)
                 }
             }
         }

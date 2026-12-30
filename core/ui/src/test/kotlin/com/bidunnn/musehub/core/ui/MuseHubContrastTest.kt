@@ -31,6 +31,7 @@ class MuseHubContrastTest {
         listOf(
             "primary/canvas" to (p.textPrimary to p.bgCanvas),
             "primary/surface" to (p.textPrimary to p.bgSurface),
+            "primary/well" to (p.textPrimary to p.bgWell),
             "secondary/surface" to (p.textSecondary to p.bgSurface),
             "tertiary/canvas" to (p.textTertiary to p.bgCanvas),
             "tertiary/surface" to (p.textTertiary to p.bgSurface),

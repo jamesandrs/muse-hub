@@ -10,6 +10,8 @@ import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.networkvpn.ExitTrace
 import com.bidunnn.musehub.core.networkvpn.TraceVerifier
 import com.bidunnn.musehub.core.networkvpn.TunnelManager
+import com.bidunnn.musehub.core.ui.feedback.ToastManager
+import com.bidunnn.musehub.core.ui.feedback.ToastSeverity
 import com.bidunnn.musehub.core.webviewengine.DevicePresetKind
 import com.bidunnn.musehub.core.webviewengine.SpoofConfig
 import com.bidunnn.musehub.core.webviewengine.SpoofScriptBuilder
@@ -38,6 +40,7 @@ class SpoofViewModel @Inject constructor(
     private val accountDao: AccountDao,
     private val webViewPool: WebViewPool,
     private val tunnelManager: TunnelManager,
+    private val toastManager: ToastManager,
 ) : ViewModel() {
     private val registry = SupportedRegionRegistry.loadBundled()
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
@@ -76,6 +79,7 @@ class SpoofViewModel @Inject constructor(
             accountDao.upsert(account.copy(regionPresetId = regionPresetId, spoofConfigJson = json.encodeToString(config)))
             webViewPool.sleep(account.id)
             onSaved()
+            toastManager.show("Saved & reloaded ${account.displayName}", ToastSeverity.SUCCESS)
         }
     }
 }

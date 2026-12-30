@@ -18,6 +18,8 @@ import com.bidunnn.musehub.core.database.SkillPromptEntity
 import com.bidunnn.musehub.core.database.VaultDao
 import com.bidunnn.musehub.core.networkvpn.TunnelManager
 import com.bidunnn.musehub.core.networkvpn.TunnelState
+import com.bidunnn.musehub.core.ui.feedback.ToastManager
+import com.bidunnn.musehub.core.ui.feedback.ToastSeverity
 import com.bidunnn.musehub.core.webviewengine.LinkTarget
 import com.bidunnn.musehub.core.webviewengine.SessionCookieImportParser
 import com.bidunnn.musehub.core.webviewengine.WebViewPool
@@ -35,7 +37,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class WorkspaceNotice(val text: String, val isError: Boolean = false)
 data class ExternalLinkPrompt(val url: String, val isGoogleSso: Boolean)
 
 @HiltViewModel
@@ -47,6 +48,7 @@ class WorkspaceViewModel @Inject constructor(
     private val webViewPool: WebViewPool,
     private val tunnelManager: TunnelManager,
     private val approvalCoordinator: ApprovalCoordinator,
+    private val toastManager: ToastManager,
 ) : ViewModel() {
     val accounts: StateFlow<List<AccountEntity>> = accountDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -67,9 +69,6 @@ class WorkspaceViewModel @Inject constructor(
     val pageErrors: StateFlow<Map<String, String?>> = webViewPool.pageErrors
     val currentUrls: StateFlow<Map<String, String>> = webViewPool.currentUrls
     val tunnelStates: StateFlow<Map<String, TunnelState>> = tunnelManager.states
-
-    private val _notice = MutableStateFlow<WorkspaceNotice?>(null)
-    val notice: StateFlow<WorkspaceNotice?> = _notice.asStateFlow()
 
     private val _externalPrompt = MutableStateFlow<ExternalLinkPrompt?>(null)
     val externalPrompt: StateFlow<ExternalLinkPrompt?> = _externalPrompt.asStateFlow()
@@ -97,8 +96,8 @@ class WorkspaceViewModel @Inject constructor(
         webViewPool.onGoogleSsoBlocked = { _, url ->
             _externalPrompt.value = ExternalLinkPrompt(url = url, isGoogleSso = true)
         }
-        webViewPool.onDownloadComplete = { _, rec -> _notice.value = WorkspaceNotice("Saved ${rec.filename}") }
-        webViewPool.onDownloadError = { _, msg -> _notice.value = WorkspaceNotice(msg, isError = true) }
+        webViewPool.onDownloadComplete = { _, rec -> toastManager.show("Saved ${rec.filename}", ToastSeverity.SUCCESS) }
+        webViewPool.onDownloadError = { _, msg -> toastManager.show(msg, ToastSeverity.ERROR) }
     }
 
     fun setFileChooserHandler(handler: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean)?) {
@@ -129,17 +128,16 @@ class WorkspaceViewModel @Inject constructor(
             if (watched) webViewPool.rescanApprovals(account.id)
         }
     }
-    fun dismissNotice() { _notice.value = null }
     fun dismissExternalPrompt() { _externalPrompt.value = null }
 
     fun importSessionJson(account: AccountEntity, rawJson: String) {
         when (val parsed = SessionCookieImportParser.parse(rawJson)) {
-            is AppResult.Failure -> _notice.value = WorkspaceNotice(parsed.error.message, isError = true)
+            is AppResult.Failure -> toastManager.show(parsed.error.message, ToastSeverity.ERROR)
             is AppResult.Success -> {
                 val cookies = parsed.value
                 val summary = SessionCookieImportParser.summarize(cookies)
                 webViewPool.importSessionCookies(account, cookies) { _ ->
-                    _notice.value = WorkspaceNotice(summary)
+                    toastManager.show(summary, ToastSeverity.SUCCESS)
                 }
             }
         }
@@ -150,7 +148,7 @@ class WorkspaceViewModel @Inject constructor(
             val raw = withContext(Dispatchers.IO) {
                 try { appContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } } catch (_: Exception) { null }
             }
-            if (raw == null) _notice.value = WorkspaceNotice("Unable to read JSON file", isError = true)
+            if (raw == null) toastManager.show("Unable to read JSON file", ToastSeverity.ERROR)
             else importSessionJson(account, raw)
         }
     }

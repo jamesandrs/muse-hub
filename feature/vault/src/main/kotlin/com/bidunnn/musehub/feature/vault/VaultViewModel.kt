@@ -15,6 +15,8 @@ import com.bidunnn.musehub.core.database.TaskBoardEntity
 import com.bidunnn.musehub.core.database.TaskDao
 import com.bidunnn.musehub.core.database.TaskStatus
 import com.bidunnn.musehub.core.database.VaultDao
+import com.bidunnn.musehub.core.ui.feedback.ToastManager
+import com.bidunnn.musehub.core.ui.feedback.ToastSeverity
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.UUID
@@ -34,6 +36,7 @@ class VaultViewModel @Inject constructor(
     private val vaultDao: VaultDao,
     private val taskDao: TaskDao,
     accountDao: AccountDao,
+    private val toastManager: ToastManager,
 ) : ViewModel() {
     val items: StateFlow<List<SkillPromptEntity>> = vaultDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -43,11 +46,6 @@ class VaultViewModel @Inject constructor(
 
     val tasks: StateFlow<List<TaskBoardEntity>> = taskDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    private val _notice = MutableStateFlow<String?>(null)
-    val notice: StateFlow<String?> = _notice.asStateFlow()
-
-    fun clearNotice() { _notice.value = null }
 
     fun addItem(kind: SkillKind, title: String, slash: String, body: String) {
         if (title.isBlank() || body.isBlank()) return
@@ -63,12 +61,15 @@ class VaultViewModel @Inject constructor(
                     updatedAtMs = System.currentTimeMillis(),
                 ),
             )
-            _notice.value = "Saved ${title.trim()}"
+            toastManager.show("Saved ${title.trim()}", ToastSeverity.SUCCESS)
         }
     }
 
     fun deleteItem(id: String) {
-        viewModelScope.launch { vaultDao.deleteById(id) }
+        viewModelScope.launch {
+            vaultDao.deleteById(id)
+            toastManager.show("Deleted skill", ToastSeverity.INFO)
+        }
     }
 
     fun importFromUri(uri: Uri) {
@@ -80,16 +81,19 @@ class VaultViewModel @Inject constructor(
                     if (text == null) null else name to text
                 } catch (_: Exception) { null }
             }
-            if (read == null) { _notice.value = "Unable to read selected file"; return@launch }
+            if (read == null) {
+                toastManager.show("Unable to read selected file", ToastSeverity.ERROR)
+                return@launch
+            }
             when (val parsed = SkillImportParser.parseFile(read.first, read.second)) {
                 is AppResult.Success -> {
                     val now = System.currentTimeMillis()
                     parsed.value.forEach { imp ->
                         vaultDao.upsert(SkillPromptEntity(UUID.randomUUID().toString(), imp.kind, imp.title, imp.slashCommand, imp.format, imp.body, updatedAtMs = now))
                     }
-                    _notice.value = "Imported ${parsed.value.size} item(s) from ${read.first}"
+                    toastManager.show("Imported ${parsed.value.size} item(s) from ${read.first}", ToastSeverity.SUCCESS)
                 }
-                is AppResult.Failure -> _notice.value = parsed.error.message
+                is AppResult.Failure -> toastManager.show(parsed.error.message, ToastSeverity.ERROR)
             }
         }
     }
@@ -105,14 +109,18 @@ class VaultViewModel @Inject constructor(
                     context.contentResolver.openOutputStream(uri)?.use { it.write(jsonText.toByteArray(Charsets.UTF_8)) } != null
                 } catch (_: Exception) { false }
             }
-            _notice.value = if (ok) "Exported ${payload.size} secret-free item(s)" else "Export failed"
+            if (ok) {
+                toastManager.show("Exported ${payload.size} secret-free item(s)", ToastSeverity.SUCCESS)
+            } else {
+                toastManager.show("Export failed", ToastSeverity.ERROR)
+            }
         }
     }
 
     fun queueBroadcast(message: String, targetAccountIds: Set<String>) {
         val clean = message.trim()
         if (clean.isEmpty() || targetAccountIds.isEmpty()) {
-            _notice.value = "Enter a message and verify at least one recipient"
+            toastManager.show("Enter a message and verify at least one recipient", ToastSeverity.WARNING)
             return
         }
         viewModelScope.launch {
@@ -120,7 +128,7 @@ class VaultViewModel @Inject constructor(
             targetAccountIds.forEach { accId ->
                 taskDao.upsert(TaskBoardEntity(UUID.randomUUID().toString(), accId, clean.take(96), TaskStatus.QUEUED, updatedAtMs = now))
             }
-            _notice.value = "Queued broadcast for ${targetAccountIds.size} verified account(s)"
+            toastManager.show("Queued broadcast for ${targetAccountIds.size} verified account(s)", ToastSeverity.SUCCESS)
         }
     }
 
@@ -131,11 +139,17 @@ class VaultViewModel @Inject constructor(
             TaskStatus.REVIEW -> TaskStatus.DONE
             TaskStatus.DONE, TaskStatus.FAILED -> TaskStatus.QUEUED
         }
-        viewModelScope.launch { taskDao.updateStatus(task.id, next, System.currentTimeMillis()) }
+        viewModelScope.launch {
+            taskDao.updateStatus(task.id, next, System.currentTimeMillis())
+            toastManager.show("Task moved to ${next.name.lowercase()}", ToastSeverity.INFO)
+        }
     }
 
     fun deleteTask(id: String) {
-        viewModelScope.launch { taskDao.deleteById(id) }
+        viewModelScope.launch {
+            taskDao.deleteById(id)
+            toastManager.show("Task deleted", ToastSeverity.INFO)
+        }
     }
 
     private fun queryDisplayName(uri: Uri): String? {

@@ -135,23 +135,6 @@ fun HubRoute(
                 FilterChipPill("Sleep", state.filter == HubFilter.Sleeping) { viewModel.onFilterChange(HubFilter.Sleeping) }
             }
         }
-        state.notice?.let { msg ->
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.bgSurface)
-                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(msg, style = MuseHubTextStyles.Meta, color = colors.textSecondary, modifier = Modifier.weight(1f))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Dismiss", style = MuseHubTextStyles.Control, color = colors.textPrimary, modifier = Modifier.clickable(onClick = viewModel::clearNotice).padding(horizontal = 6.dp, vertical = 6.dp))
-                }
-            }
-        }
         if (state.warmAccounts.isNotEmpty()) {
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

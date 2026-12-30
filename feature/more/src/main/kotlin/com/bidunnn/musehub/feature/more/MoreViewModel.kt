@@ -12,6 +12,8 @@ import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.database.DailyStatsEntity
 import com.bidunnn.musehub.core.database.DownloadRecordEntity
 import com.bidunnn.musehub.core.database.DownloadStatsDao
+import com.bidunnn.musehub.core.ui.feedback.ToastManager
+import com.bidunnn.musehub.core.ui.feedback.ToastSeverity
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import javax.inject.Inject
@@ -27,6 +29,7 @@ class MoreViewModel @Inject constructor(
     accountDao: AccountDao,
     downloadStatsDao: DownloadStatsDao,
     private val backupService: BackupService,
+    private val toastManager: ToastManager,
 ) : ViewModel() {
     private val fromDay = LocalDate.now().toEpochDay() - 6L
 
@@ -39,22 +42,24 @@ class MoreViewModel @Inject constructor(
     val stats7d: StateFlow<List<DailyStatsEntity>> = downloadStatsDao.observeStatsSince(fromDay)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val _notice = MutableStateFlow<String?>(null)
-    val notice: StateFlow<String?> = _notice.asStateFlow()
-
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
-
-    fun clearNotice() { _notice.value = null }
 
     fun exportBackup(uri: Uri, passphrase: String, scope: BackupScope, accountId: String?, includeCookies: Boolean) {
         viewModelScope.launch {
             _busy.value = true
             val res = backupService.exportToUri(uri, passphrase.toCharArray(), scope, accountId, includeCookies)
             _busy.value = false
-            _notice.value = when (res) {
-                is AppResult.Success -> "Encrypted .mhbak exported (${scope.name.lowercase()})"
-                is AppResult.Failure -> res.error.message
+            when (res) {
+                is AppResult.Success -> toastManager.show(
+                    "Encrypted .mhbak exported (${scope.name.lowercase()})",
+                    ToastSeverity.SUCCESS,
+                )
+                is AppResult.Failure -> toastManager.show(
+                    res.error.message,
+                    ToastSeverity.ERROR,
+                    requiresAcknowledgment = true,
+                )
             }
         }
     }
@@ -64,13 +69,20 @@ class MoreViewModel @Inject constructor(
             _busy.value = true
             val res = backupService.importFromUri(uri, passphrase.toCharArray(), mode)
             _busy.value = false
-            _notice.value = when (res) {
+            when (res) {
                 is AppResult.Success -> {
                     val s = res.value
                     val dropped = if (s.droppedBlockedRules > 0) " (${s.droppedBlockedRules} blocked rule(s) dropped)" else ""
-                    "Restored ${s.accountsAdded} account(s), ${s.rulesAdded} rule(s)$dropped"
+                    toastManager.show(
+                        text = "Restored ${s.accountsAdded} account(s), ${s.rulesAdded} rule(s)$dropped",
+                        severity = if (s.droppedBlockedRules > 0) ToastSeverity.WARNING else ToastSeverity.SUCCESS,
+                    )
                 }
-                is AppResult.Failure -> res.error.message
+                is AppResult.Failure -> toastManager.show(
+                    res.error.message,
+                    ToastSeverity.ERROR,
+                    requiresAcknowledgment = true,
+                )
             }
         }
     }

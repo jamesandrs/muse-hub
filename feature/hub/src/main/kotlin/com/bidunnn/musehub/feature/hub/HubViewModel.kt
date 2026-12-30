@@ -17,6 +17,8 @@ import com.bidunnn.musehub.core.database.IsolationMode
 import com.bidunnn.musehub.core.database.PendingDeletionStore
 import com.bidunnn.musehub.core.networkvpn.TunnelManager
 import com.bidunnn.musehub.core.networkvpn.TunnelState
+import com.bidunnn.musehub.core.ui.feedback.ToastManager
+import com.bidunnn.musehub.core.ui.feedback.ToastSeverity
 import com.bidunnn.musehub.core.webviewengine.WebViewPool
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
@@ -45,14 +47,12 @@ data class HubUiState(
     val folders: List<FolderEntity> = emptyList(),
     val regionPresets: List<SupportedRegion> = emptyList(),
     val showAddDialog: Boolean = false,
-    val notice: String? = null,
 )
 
 private data class HubControls(
     val query: String,
     val filter: HubFilter,
     val showAddDialog: Boolean,
-    val notice: String?,
 )
 
 private data class HubLiveSignals(
@@ -70,13 +70,13 @@ class HubViewModel @Inject constructor(
     pendingApprovalStore: PendingApprovalStore,
     private val approvalCoordinator: ApprovalCoordinator,
     tunnelManager: TunnelManager,
+    private val toastManager: ToastManager,
 ) : ViewModel() {
     private val registry = SupportedRegionRegistry.loadBundled()
     private val query = MutableStateFlow("")
     private val filter = MutableStateFlow<HubFilter>(HubFilter.All)
     private val showAdd = MutableStateFlow(false)
-    private val notice = MutableStateFlow<String?>(null)
-    private val controls = combine(query, filter, showAdd, notice, ::HubControls)
+    private val controls = combine(query, filter, showAdd, ::HubControls)
     private val signals = combine(webViewPool.warmAccountIds, pendingApprovalStore.items, tunnelManager.states, ::HubLiveSignals)
     private val accountsLoaded = accountDao.observeAll().map { true }.onStart { emit(false) }
 
@@ -102,7 +102,6 @@ class HubViewModel @Inject constructor(
             folders = folders,
             regionPresets = registry.allRegions(),
             showAddDialog = c.showAddDialog,
-            notice = c.notice,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -114,7 +113,6 @@ class HubViewModel @Inject constructor(
     fun onFilterChange(value: HubFilter) { filter.value = value }
     fun openAddDialog() { showAdd.value = true }
     fun dismissAddDialog() { showAdd.value = false }
-    fun clearNotice() { notice.value = null }
     fun allowPending(id: String) = approvalCoordinator.resolveManually(id, ApprovalDecision.ALLOW)
     fun alwaysPending(id: String) = approvalCoordinator.resolveManually(id, ApprovalDecision.ALWAYS_ALLOW)
     fun denyPending(id: String) = approvalCoordinator.resolveManually(id, ApprovalDecision.DENY)
@@ -147,19 +145,39 @@ class HubViewModel @Inject constructor(
     fun toggleSleep(account: AccountEntity) {
         val nextSleep = !account.isSleeping
         if (nextSleep) webViewPool.sleep(account.id)
-        viewModelScope.launch { accountDao.setSleeping(account.id, nextSleep) }
+        viewModelScope.launch {
+            accountDao.setSleeping(account.id, nextSleep)
+            toastManager.show(
+                text = if (nextSleep) "Sleeping ${account.displayName}" else "Woke ${account.displayName}",
+                severity = ToastSeverity.INFO,
+            )
+        }
     }
 
     fun toggleWatch(account: AccountEntity) {
-        viewModelScope.launch { accountDao.setWatched(account.id, !account.isWatched) }
+        val nextWatched = !account.isWatched
+        viewModelScope.launch {
+            accountDao.setWatched(account.id, nextWatched)
+            toastManager.show(
+                text = if (nextWatched) "Watching ${account.displayName}" else "Stopped watching ${account.displayName}",
+                severity = ToastSeverity.INFO,
+            )
+        }
     }
 
     fun togglePin(account: AccountEntity) {
         if (!account.isPinnedKeepAlive && !HubFilters.canPinAnother(uiState.value.allAccounts)) {
-            notice.value = "Max 4 Keep-Alive pins reached"
+            toastManager.show("Max 4 Keep-Alive pins reached", ToastSeverity.WARNING)
             return
         }
-        viewModelScope.launch { accountDao.setPinned(account.id, !account.isPinnedKeepAlive) }
+        val nextPinned = !account.isPinnedKeepAlive
+        viewModelScope.launch {
+            accountDao.setPinned(account.id, nextPinned)
+            toastManager.show(
+                text = if (nextPinned) "Pinned ${account.displayName}" else "Unpinned ${account.displayName}",
+                severity = ToastSeverity.INFO,
+            )
+        }
     }
 
     fun requestDelete(account: AccountEntity) {
@@ -168,7 +186,7 @@ class HubViewModel @Inject constructor(
         viewModelScope.launch {
             pendingDeletionStore.enqueue(account.profileKey)
             accountDao.deleteById(account.id)
-            notice.value = "Profile queued for cleanup on next restart"
+            toastManager.show("Profile queued for cleanup on next restart", ToastSeverity.INFO)
         }
     }
 

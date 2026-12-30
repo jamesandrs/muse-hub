@@ -101,7 +101,6 @@ fun WorkspaceRoute(
     val progressMap by viewModel.loadingProgress.collectAsStateWithLifecycle()
     val errorMap by viewModel.pageErrors.collectAsStateWithLifecycle()
     val currentUrlMap by viewModel.currentUrls.collectAsStateWithLifecycle()
-    val notice by viewModel.notice.collectAsStateWithLifecycle()
     val externalPrompt by viewModel.externalPrompt.collectAsStateWithLifecycle()
 
     val account = accounts.firstOrNull { it.id == accountId }
@@ -203,12 +202,6 @@ fun WorkspaceRoute(
                         Text(sp.slashCommand ?: sp.title, style = MuseHubTextStyles.MonoData, color = colors.textSecondary, maxLines = 1)
                     }
                 }
-            }
-        }
-        notice?.let { n ->
-            Row(Modifier.fillMaxWidth().background(if (n.isError) colors.statusDangerContainer else colors.statusOkContainer).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(n.text, style = MuseHubTextStyles.Meta, color = if (n.isError) colors.statusDanger else colors.statusOk, modifier = Modifier.weight(1f))
-                Text("Dismiss", style = MuseHubTextStyles.Control, color = colors.textPrimary, modifier = Modifier.clickable(onClick = viewModel::dismissNotice).padding(horizontal = 6.dp, vertical = 4.dp))
             }
         }
 

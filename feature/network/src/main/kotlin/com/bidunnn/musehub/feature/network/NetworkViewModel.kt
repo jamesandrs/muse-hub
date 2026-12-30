@@ -20,6 +20,8 @@ import com.bidunnn.musehub.core.networkvpn.ResolvedTunnelConfig
 import com.bidunnn.musehub.core.networkvpn.TunnelManager
 import com.bidunnn.musehub.core.networkvpn.TunnelState
 import com.bidunnn.musehub.core.security.SecretVault
+import com.bidunnn.musehub.core.ui.feedback.ToastManager
+import com.bidunnn.musehub.core.ui.feedback.ToastSeverity
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -39,6 +41,7 @@ class NetworkViewModel @Inject constructor(
     private val tunnelDao: TunnelDao,
     private val secretVault: SecretVault,
     private val tunnelManager: TunnelManager,
+    private val toastManager: ToastManager,
 ) : ViewModel() {
     private val registry = SupportedRegionRegistry.loadBundled()
 
@@ -49,9 +52,6 @@ class NetworkViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val states: StateFlow<Map<String, TunnelState>> = tunnelManager.states
-
-    private val _notice = MutableStateFlow<String?>(null)
-    val notice: StateFlow<String?> = _notice.asStateFlow()
 
     private val _pickedConfName = MutableStateFlow<String?>(null)
     val pickedConfName: StateFlow<String?> = _pickedConfName.asStateFlow()
@@ -75,14 +75,17 @@ class NetworkViewModel @Inject constructor(
         viewModelScope.launch { configs.value.forEach { tunnelDao.upsert(it.copy(killSwitchEnabled = v)) } }
     }
 
-    fun clearNotice() { _notice.value = null }
     fun prepareVpnConsent(): Intent? = tunnelManager.prepareVpnConsent()
 
     fun scanLocalPorts() {
         viewModelScope.launch {
             val found = ClashPortScanner.findOpenLocalPorts()
             _openLocalPorts.value = found
-            _notice.value = if (found.isEmpty()) "No local proxy ports detected (7890/7891/10808)" else "Found local ports: ${found.joinToString()}"
+            if (found.isEmpty()) {
+                toastManager.show("No local proxy ports detected (7890/7891/10808)", ToastSeverity.WARNING)
+            } else {
+                toastManager.show("Found local ports: ${found.joinToString()}", ToastSeverity.INFO)
+            }
         }
     }
 
@@ -97,10 +100,13 @@ class NetworkViewModel @Inject constructor(
                     if (text == null) null else name to text
                 } catch (_: Exception) { null }
             }
-            if (read == null) { _notice.value = "Unable to read .conf file"; return@launch }
+            if (read == null) {
+                toastManager.show("Unable to read .conf file", ToastSeverity.ERROR)
+                return@launch
+            }
             val (name, confText) = read
             if (!confText.contains("[Interface]") || !confText.contains("[Peer]")) {
-                _notice.value = "Invalid WireGuard file: missing [Interface] or [Peer]"
+                toastManager.show("Invalid WireGuard file: missing [Interface] or [Peer]", ToastSeverity.ERROR)
                 return@launch
             }
             _pickedConfName.value = name
@@ -110,22 +116,25 @@ class NetworkViewModel @Inject constructor(
 
     fun connectAutoWarp(account: AccountEntity) {
         viewModelScope.launch {
-            _notice.value = "Registering/connecting Cloudflare WARP & checking endpoints..."
+            toastManager.show("Registering/connecting Cloudflare WARP & checking endpoints...", ToastSeverity.INFO)
             val targetCountry = registry.findById(account.regionPresetId)?.countryCode ?: "SG"
             val res = tunnelManager.autoConnectWarp(account.id, targetCountry, requireExactRegion = false)
-            _notice.value = when (res) {
+            when (res) {
                 is AppResult.Success -> when (val st = res.value) {
                     is TunnelState.VerifiedConnected -> {
                         val matchedPreset = registry.findByCountryCode(st.trace.countryCode).firstOrNull()
                         if (matchedPreset != null && matchedPreset.id != account.regionPresetId) {
                             accountDao.upsert(account.copy(regionPresetId = matchedPreset.id))
                         }
-                        "WARP connected: ${st.trace.countryCode} (${st.trace.colo}) · ${st.rttMs} ms · Spoof aligned"
+                        toastManager.show(
+                            "WARP connected: ${st.trace.countryCode} (${st.trace.colo}) · ${st.rttMs} ms · Spoof aligned",
+                            ToastSeverity.SUCCESS,
+                        )
                     }
-                    is TunnelState.FailedBlocked -> st.reason
-                    else -> "WARP updating"
+                    is TunnelState.FailedBlocked -> toastManager.show(st.reason, ToastSeverity.ERROR)
+                    else -> toastManager.show("WARP updating", ToastSeverity.INFO)
                 }
-                is AppResult.Failure -> res.error.message
+                is AppResult.Failure -> toastManager.show(res.error.message, ToastSeverity.ERROR)
             }
         }
     }
@@ -133,7 +142,10 @@ class NetworkViewModel @Inject constructor(
     fun resetWarpId(account: AccountEntity) {
         viewModelScope.launch {
             tunnelManager.resetWarpIdentity(account.id)
-            _notice.value = "WARP identity reset for ${account.displayName} — tap Auto-connect WARP for a fresh key"
+            toastManager.show(
+                "WARP identity reset for ${account.displayName} — tap Auto-connect WARP for a fresh key",
+                ToastSeverity.INFO,
+            )
         }
     }
 
@@ -141,7 +153,7 @@ class NetworkViewModel @Inject constructor(
         viewModelScope.launch {
             val parsed = when (val p = ProxyUriParser.parse(rawProxy)) {
                 is AppResult.Success -> p.value
-                is AppResult.Failure -> { _notice.value = p.error.message; return@launch }
+                is AppResult.Failure -> { toastManager.show(p.error.message, ToastSeverity.ERROR); return@launch }
             }
             val secretRef = "proxy_${account.id}"
             if (!parsed.password.isNullOrEmpty() || !parsed.username.isNullOrEmpty()) {
@@ -152,15 +164,15 @@ class NetworkViewModel @Inject constructor(
             val cfgId = "tun_${account.id}"
             tunnelDao.upsert(TunnelConfigEntity(cfgId, account.id, parsed.kind, targetCountry, _allowAnySupported.value, _killSwitch.value, parsed.host, parsed.port, secretRef = secretRef))
             val res = tunnelManager.startAndVerifyProxy(account.id, ResolvedTunnelConfig(cfgId, account.id, parsed.kind, targetCountry, _allowAnySupported.value, _killSwitch.value, port, upstreamProxy = parsed))
-            _notice.value = when (res) {
-                is AppResult.Success -> "Verified ${parsed.toRedactedString()} -> ${res.value.proxyRule}"
-                is AppResult.Failure -> res.error.message
+            when (res) {
+                is AppResult.Success -> toastManager.show("Verified ${parsed.toRedactedString()} -> ${res.value.proxyRule}", ToastSeverity.SUCCESS)
+                is AppResult.Failure -> toastManager.show(res.error.message, ToastSeverity.ERROR)
             }
         }
     }
 
     fun connectWireGuard(account: AccountEntity, confText: String) {
-        if (confText.isBlank()) { _notice.value = "Pick a WireGuard .conf file first"; return }
+        if (confText.isBlank()) { toastManager.show("Pick a WireGuard .conf file first", ToastSeverity.WARNING); return }
         viewModelScope.launch {
             val secretRef = "wg_${account.id}"
             secretVault.put(secretRef, confText)
@@ -168,19 +180,22 @@ class NetworkViewModel @Inject constructor(
             val cfgId = "tun_${account.id}"
             tunnelDao.upsert(TunnelConfigEntity(cfgId, account.id, TunnelKind.WIREGUARD, targetCountry, _allowAnySupported.value, _killSwitch.value, secretRef = secretRef))
             val res = tunnelManager.startWireGuardAndVerify(account.id, confText, targetCountry, _allowAnySupported.value)
-            _notice.value = when (res) {
+            when (res) {
                 is AppResult.Success -> when (val s = res.value) {
                     is TunnelState.VerifiedConnected -> {
                         val matchedPreset = registry.findByCountryCode(s.trace.countryCode).firstOrNull()
                         if (matchedPreset != null && matchedPreset.id != account.regionPresetId) {
                             accountDao.upsert(account.copy(regionPresetId = matchedPreset.id))
                         }
-                        "WireGuard verified: ${s.trace.countryCode} (${s.rttMs} ms) · Spoof aligned"
+                        toastManager.show(
+                            "WireGuard verified: ${s.trace.countryCode} (${s.rttMs} ms) · Spoof aligned",
+                            ToastSeverity.SUCCESS,
+                        )
                     }
-                    is TunnelState.FailedBlocked -> s.reason
-                    else -> "WireGuard updating"
+                    is TunnelState.FailedBlocked -> toastManager.show(s.reason, ToastSeverity.ERROR)
+                    else -> toastManager.show("WireGuard updating", ToastSeverity.INFO)
                 }
-                is AppResult.Failure -> res.error.message
+                is AppResult.Failure -> toastManager.show(res.error.message, ToastSeverity.ERROR)
             }
         }
     }
@@ -188,6 +203,6 @@ class NetworkViewModel @Inject constructor(
     fun disconnect(accountId: String) {
         tunnelManager.stopAccount(accountId)
         viewModelScope.launch { tunnelManager.stopAllWireGuard() }
-        _notice.value = "Disconnected"
+        toastManager.show("Disconnected", ToastSeverity.INFO)
     }
 }

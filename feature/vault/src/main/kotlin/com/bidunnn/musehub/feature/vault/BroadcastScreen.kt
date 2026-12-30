@@ -53,7 +53,6 @@ fun BroadcastRoute(
     val context = LocalContext.current
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
-    val notice by viewModel.notice.collectAsStateWithLifecycle()
     var tab by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf("") }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -72,14 +71,6 @@ fun BroadcastRoute(
                     Text("<-", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
                 }
                 Text("Broadcast & tasks", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary)
-            }
-        }
-        notice?.let { msg ->
-            item {
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(msg, style = MuseHubTextStyles.Meta, color = colors.textSecondary, modifier = Modifier.weight(1f))
-                    Text("Dismiss", style = MuseHubTextStyles.Control, color = colors.textPrimary, modifier = Modifier.clickable(onClick = viewModel::clearNotice).padding(start = 8.dp))
-                }
             }
         }
         item {
