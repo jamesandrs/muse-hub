@@ -21,3 +21,9 @@ data class BackupProgress(
     val phase: BackupPhase,
     val fraction: Float? = null,
 )
+
+val BackupProgress.title: String
+    get() = when (operation) {
+        BackupOperation.EXPORT -> "Exporting backup..."
+        BackupOperation.IMPORT -> "Importing backup..."
+    }

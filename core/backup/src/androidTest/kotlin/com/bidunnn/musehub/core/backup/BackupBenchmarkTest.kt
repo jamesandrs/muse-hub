@@ -35,7 +35,7 @@ class BackupBenchmarkTest {
             BackupBenchmarkFixture.seedSource(sourceDb, sourceVault)
             val sourceService = BackupService(context, sourceDb, sourceVault, ApprovalLevelCache())
             val uri = Uri.fromFile(file)
-            val exportEvents = mutableListOf<Pair<BackupPhase, Long>>()
+            val exportEvents = mutableListOf<ProgressEvent>()
             val exportStart = System.nanoTime()
             val exportResult = sourceService.exportToUri(
                 uri = uri,
@@ -43,7 +43,7 @@ class BackupBenchmarkTest {
                 scope = BackupScope.APP,
                 singleAccountId = null,
                 includeCookies = false,
-                onProgress = { exportEvents += it.phase to System.nanoTime() },
+                onProgress = { exportEvents += ProgressEvent(it.phase, it.fraction, System.nanoTime()) },
             )
             val exportEnd = System.nanoTime()
             val exportMs = (exportEnd - exportStart) / 1_000_000L
@@ -54,13 +54,13 @@ class BackupBenchmarkTest {
             val targetDb = Room.inMemoryDatabaseBuilder(context, MuseHubDatabase::class.java).build()
             val targetVault = BackupBenchmarkFixture.freshVault(context)
             val targetService = BackupService(context, targetDb, targetVault, ApprovalLevelCache())
-            val importEvents = mutableListOf<Pair<BackupPhase, Long>>()
+            val importEvents = mutableListOf<ProgressEvent>()
             val importStart = System.nanoTime()
             val importResult = targetService.importFromUri(
                 uri = uri,
                 passphrase = "bench-passphrase".toCharArray(),
                 mode = RestoreMode.MERGE,
-                onProgress = { importEvents += it.phase to System.nanoTime() },
+                onProgress = { importEvents += ProgressEvent(it.phase, it.fraction, System.nanoTime()) },
             )
             val importEnd = System.nanoTime()
             val importMs = (importEnd - importStart) / 1_000_000L
@@ -79,6 +79,8 @@ class BackupBenchmarkTest {
                 BackupBenchmarkFixture.TUNNEL_COUNT,
                 targetVault.getAll(BackupBenchmarkFixture.secretRefs.toSet()).getOrNull()?.size,
             )
+            assertExportProgress(exportEvents)
+            assertImportProgress(importEvents)
             targetDb.close()
             file.delete()
 
@@ -110,16 +112,66 @@ class BackupBenchmarkTest {
             }
     }
 
+    private data class ProgressEvent(val phase: BackupPhase, val fraction: Float?, val nanos: Long)
+
+    private fun assertExportProgress(events: List<ProgressEvent>) {
+        val phases = events.map { it.phase }.toSet()
+        listOf(
+            BackupPhase.SNAPSHOT,
+            BackupPhase.SERIALIZE,
+            BackupPhase.ENCRYPT,
+            BackupPhase.WRITE,
+        ).forEach { assertTrue("Missing export phase $it", it in phases) }
+        events.forEach { event ->
+            event.fraction?.let { assertTrue("Fraction out of range: $it", it in 0f..1f) }
+        }
+        val writeFractions = events.filter { it.phase == BackupPhase.WRITE }.mapNotNull { it.fraction }
+        assertTrue("Missing WRITE fractions", writeFractions.isNotEmpty())
+        assertEquals(1f, writeFractions.last(), 0.0001f)
+        assertNonDecreasing(writeFractions)
+    }
+
+    private fun assertImportProgress(events: List<ProgressEvent>) {
+        val phases = events.map { it.phase }.toSet()
+        listOf(
+            BackupPhase.READ,
+            BackupPhase.DECRYPT,
+            BackupPhase.PARSE,
+            BackupPhase.PLAN,
+            BackupPhase.APPLY_DB,
+            BackupPhase.APPLY_SECRETS,
+        ).forEach { assertTrue("Missing import phase $it", it in phases) }
+        events.forEach { event ->
+            event.fraction?.let { assertTrue("Fraction out of range: $it", it in 0f..1f) }
+        }
+        val dbFractions = events.filter { it.phase == BackupPhase.APPLY_DB }.mapNotNull { it.fraction }
+        assertTrue("Missing APPLY_DB fractions", dbFractions.isNotEmpty())
+        assertEquals(1f, dbFractions.last(), 0.0001f)
+        assertNonDecreasing(dbFractions)
+        events.groupBy { it.phase }.forEach { (_, phaseEvents) ->
+            assertNonDecreasing(phaseEvents.mapNotNull { it.fraction })
+        }
+    }
+
+    private fun assertNonDecreasing(fractions: List<Float>) {
+        for (i in 1 until fractions.size) {
+            assertTrue(
+                "Fractions decreased: ${fractions[i - 1]} -> ${fractions[i]}",
+                fractions[i] >= fractions[i - 1],
+            )
+        }
+    }
+
     private fun recordPhases(
         operation: BackupOperation,
-        events: List<Pair<BackupPhase, Long>>,
+        events: List<ProgressEvent>,
         endNanos: Long,
         samples: MutableMap<Pair<BackupOperation, BackupPhase>, MutableList<Long>>,
     ) {
-        events.forEachIndexed { index, (phase, startNanos) ->
-            val end = events.getOrNull(index + 1)?.second ?: endNanos
-            val durationMs = (end - startNanos) / 1_000_000L
-            samples.getOrPut(operation to phase) { mutableListOf() } += durationMs
+        events.forEachIndexed { index, event ->
+            val end = events.getOrNull(index + 1)?.nanos ?: endNanos
+            val durationMs = (end - event.nanos) / 1_000_000L
+            samples.getOrPut(operation to event.phase) { mutableListOf() } += durationMs
         }
     }
 

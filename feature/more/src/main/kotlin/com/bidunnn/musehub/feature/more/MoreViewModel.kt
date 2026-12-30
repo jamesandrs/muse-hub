@@ -3,6 +3,9 @@ package com.bidunnn.musehub.feature.more
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bidunnn.musehub.core.backup.BackupOperation
+import com.bidunnn.musehub.core.backup.BackupPhase
+import com.bidunnn.musehub.core.backup.BackupProgress
 import com.bidunnn.musehub.core.backup.BackupScope
 import com.bidunnn.musehub.core.backup.BackupService
 import com.bidunnn.musehub.core.backup.RestoreMode
@@ -17,6 +20,7 @@ import com.bidunnn.musehub.core.ui.feedback.ToastSeverity
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,45 +46,91 @@ class MoreViewModel @Inject constructor(
     val stats7d: StateFlow<List<DailyStatsEntity>> = downloadStatsDao.observeStatsSince(fromDay)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val _busy = MutableStateFlow(false)
-    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+    private val _backupProgress = MutableStateFlow<BackupProgress?>(null)
+    val backupProgress: StateFlow<BackupProgress?> = _backupProgress.asStateFlow()
 
     fun exportBackup(uri: Uri, passphrase: String, scope: BackupScope, accountId: String?, includeCookies: Boolean) {
-        viewModelScope.launch {
-            _busy.value = true
-            val res = backupService.exportToUri(uri, passphrase.toCharArray(), scope, accountId, includeCookies)
-            _busy.value = false
-            when (res) {
-                is AppResult.Success -> toastManager.show(
-                    "Encrypted .mhbak exported (${scope.name.lowercase()})",
-                    ToastSeverity.SUCCESS,
+        runBackup(
+            operation = BackupOperation.EXPORT,
+            execute = { onProgress ->
+                backupService.exportToUri(
+                    uri = uri,
+                    passphrase = passphrase.toCharArray(),
+                    scope = scope,
+                    singleAccountId = accountId,
+                    includeCookies = includeCookies,
+                    onProgress = onProgress,
                 )
-                is AppResult.Failure -> toastManager.show(
-                    res.error.message,
-                    ToastSeverity.ERROR,
-                    requiresAcknowledgment = true,
-                )
-            }
-        }
+            },
+            onResult = { res ->
+                when (res) {
+                    is AppResult.Success -> toastManager.show(
+                        "Encrypted .mhbak exported (${scope.name.lowercase()})",
+                        ToastSeverity.SUCCESS,
+                    )
+                    is AppResult.Failure -> toastManager.show(
+                        "Export failed: ${res.error.message}",
+                        ToastSeverity.ERROR,
+                        requiresAcknowledgment = true,
+                    )
+                }
+            },
+        )
     }
 
     fun importBackup(uri: Uri, passphrase: String, mode: RestoreMode) {
-        viewModelScope.launch {
-            _busy.value = true
-            val res = backupService.importFromUri(uri, passphrase.toCharArray(), mode)
-            _busy.value = false
-            when (res) {
-                is AppResult.Success -> {
-                    val s = res.value
-                    val dropped = if (s.droppedBlockedRules > 0) " (${s.droppedBlockedRules} blocked rule(s) dropped)" else ""
-                    toastManager.show(
-                        text = "Restored ${s.accountsAdded} account(s), ${s.rulesAdded} rule(s)$dropped",
-                        severity = if (s.droppedBlockedRules > 0) ToastSeverity.WARNING else ToastSeverity.SUCCESS,
+        runBackup(
+            operation = BackupOperation.IMPORT,
+            execute = { onProgress ->
+                backupService.importFromUri(
+                    uri = uri,
+                    passphrase = passphrase.toCharArray(),
+                    mode = mode,
+                    onProgress = onProgress,
+                )
+            },
+            onResult = { res ->
+                when (res) {
+                    is AppResult.Success -> {
+                        val s = res.value
+                        val dropped = if (s.droppedBlockedRules > 0) " (${s.droppedBlockedRules} blocked rule(s) dropped)" else ""
+                        toastManager.show(
+                            text = "Restored ${s.accountsAdded} account(s), ${s.rulesAdded} rule(s)$dropped",
+                            severity = if (s.droppedBlockedRules > 0) ToastSeverity.WARNING else ToastSeverity.SUCCESS,
+                        )
+                    }
+                    is AppResult.Failure -> toastManager.show(
+                        "Import failed: ${res.error.message}",
+                        ToastSeverity.ERROR,
+                        requiresAcknowledgment = true,
                     )
                 }
-                is AppResult.Failure -> toastManager.show(
-                    res.error.message,
-                    ToastSeverity.ERROR,
+            },
+        )
+    }
+
+    private fun <T> runBackup(
+        operation: BackupOperation,
+        execute: suspend ((BackupProgress) -> Unit) -> AppResult<T>,
+        onResult: (AppResult<T>) -> Unit,
+    ) {
+        if (_backupProgress.value != null) return
+        val initialPhase = if (operation == BackupOperation.EXPORT) BackupPhase.SNAPSHOT else BackupPhase.READ
+        _backupProgress.value = BackupProgress(operation, initialPhase)
+        val label = if (operation == BackupOperation.EXPORT) "Export" else "Import"
+        viewModelScope.launch {
+            try {
+                val result = execute { progress -> _backupProgress.value = progress }
+                _backupProgress.value = null
+                onResult(result)
+            } catch (ce: CancellationException) {
+                _backupProgress.value = null
+                throw ce
+            } catch (_: Throwable) {
+                _backupProgress.value = null
+                toastManager.show(
+                    text = "$label failed unexpectedly",
+                    severity = ToastSeverity.ERROR,
                     requiresAcknowledgment = true,
                 )
             }
