@@ -79,6 +79,8 @@ class NetworkViewModel @Inject constructor(
     private val _bootstrapHandshake = MutableStateFlow(true)
     val bootstrapHandshake: StateFlow<Boolean> = _bootstrapHandshake.asStateFlow()
 
+    private var activeAccountId: String? = null
+
     fun setBootstrapHandshake(enabled: Boolean) {
         _bootstrapHandshake.value = enabled
     }
@@ -96,12 +98,16 @@ class NetworkViewModel @Inject constructor(
     fun prepareVpnConsent(): Intent? = tunnelManager.prepareVpnConsent()
 
     fun restorePickedConf(account: AccountEntity) {
+        activeAccountId = account.id
         viewModelScope.launch {
             val binding = (bindingStore.loadActiveConf(account.id) as? AppResult.Success)?.value
-            _pickedConfName.value = binding?.fileName
-            _warpPlusMasked.value = (bindingStore.maskedWarpPlusLicense(account.id) as? AppResult.Success)?.value
-            _warpDeviceTag.value = warpIdentityManager.loadIdentity(account.id)?.deviceTag
+            val masked = (bindingStore.maskedWarpPlusLicense(account.id) as? AppResult.Success)?.value
+            val tag = warpIdentityManager.loadIdentity(account.id)?.deviceTag
                 ?: warpIdentityManager.loadRegistration(account.id)?.deviceId
+            if (activeAccountId != account.id) return@launch
+            _pickedConfName.value = binding?.fileName
+            _warpPlusMasked.value = masked
+            _warpDeviceTag.value = tag
         }
     }
 
@@ -127,11 +133,12 @@ class NetworkViewModel @Inject constructor(
         }
     }
 
-    fun saveWarpPlusLicense(account: AccountEntity, rawLicense: String) {
+    fun saveWarpPlusLicense(account: AccountEntity, rawLicense: String, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
             when (val saved = bindingStore.saveWarpPlusLicense(account.id, rawLicense)) {
                 is AppResult.Success -> {
                     _warpPlusMasked.value = (bindingStore.maskedWarpPlusLicense(account.id) as? AppResult.Success)?.value
+                    onSaved()
                     toastManager.show("WARP+ license saved (masked)", ToastSeverity.SUCCESS)
                 }
                 is AppResult.Failure -> toastManager.show(saved.error.message, ToastSeverity.ERROR)
@@ -188,7 +195,6 @@ class NetworkViewModel @Inject constructor(
                 toastManager.show("Invalid WireGuard file: missing [Interface] or [Peer]", ToastSeverity.ERROR)
                 return@launch
             }
-            _pickedConfName.value = name
             connectWireGuard(account, confText, name)
         }
     }

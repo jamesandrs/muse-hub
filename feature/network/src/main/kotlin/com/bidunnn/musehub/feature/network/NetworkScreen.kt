@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -42,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -71,7 +73,7 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
     val warpDeviceTag by viewModel.warpDeviceTag.collectAsStateWithLifecycle()
     val bootstrapHandshake by viewModel.bootstrapHandshake.collectAsStateWithLifecycle()
 
-    var selectedId by remember(accounts) { mutableStateOf(accounts.firstOrNull()?.id) }
+    var selectedId by remember { mutableStateOf(accounts.firstOrNull()?.id) }
     var proxyInput by remember { mutableStateOf("") }
     var wgInput by remember { mutableStateOf("") }
     var showProxyPanel by remember { mutableStateOf(false) }
@@ -80,6 +82,12 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
     var warpPlusInput by remember { mutableStateOf("") }
     var pendingAction by remember { mutableStateOf<PendingAction?>(null) }
     var pendingConfUri by remember { mutableStateOf<Uri?>(null) }
+
+    LaunchedEffect(accounts) {
+        if (selectedId == null || accounts.none { it.id == selectedId }) {
+            selectedId = accounts.firstOrNull()?.id
+        }
+    }
 
     val selectedAccount = accounts.firstOrNull { it.id == selectedId } ?: accounts.firstOrNull()
     val state = selectedAccount?.let { states[it.id] } ?: TunnelState.Idle
@@ -324,13 +332,8 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
                         pickedConfName?.let { Text(it, style = MuseHubTextStyles.MonoData, color = colors.statusOk, maxLines = 1) }
                     }
                     Text("Per-account .conf stays bound through logout/relogin.", style = MuseHubTextStyles.Meta, color = colors.textSecondary)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionButton("Import .conf file", colors.ctaContainer, colors.ctaOnContainer, selectedAccount != null, Modifier.weight(1.4f)) {
-                            if (selectedAccount != null) confPicker.launch(arrayOf("*/*"))
-                        }
-                        ActionButton("Disconnect", colors.bgWell, colors.statusDanger, selectedAccount != null && isActive, Modifier.weight(1f)) {
-                            selectedAccount?.let { viewModel.disconnect(it.id) }
-                        }
+                    ActionButton("Import .conf file", colors.ctaContainer, colors.ctaOnContainer, selectedAccount != null, Modifier.fillMaxWidth()) {
+                        if (selectedAccount != null) confPicker.launch(arrayOf("*/*"))
                     }
                     Text(
                         if (showManualWg) "Hide manual paste" else "Paste text instead",
@@ -405,8 +408,10 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
                         OutlinedTextField(
                             value = warpPlusInput,
                             onValueChange = { warpPlusInput = it },
-                            label = { Text("XXXXXXXX-XXXXXXXX-XXXXXXXX") },
+                            label = { Text("Key") },
+                            placeholder = { Text("XXXXXXXX-XXXXXXXX-XXXXXXXX") },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
                             visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.weight(1f),
                         )
@@ -417,8 +422,7 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
                             selectedAccount != null && warpPlusInput.isNotBlank(),
                             Modifier,
                         ) {
-                            selectedAccount?.let { viewModel.saveWarpPlusLicense(it, warpPlusInput) }
-                            warpPlusInput = ""
+                            selectedAccount?.let { viewModel.saveWarpPlusLicense(it, warpPlusInput) { warpPlusInput = "" } }
                         }
                     }
                 }
