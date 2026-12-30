@@ -51,6 +51,9 @@ fun startupPermissionSteps(
     return steps
 }
 
+fun clampStartupStepIndex(stepIndex: Int, steps: List<StartupPermissionStep>): Int =
+    if (steps.isEmpty()) 0 else stepIndex.coerceIn(0, steps.lastIndex)
+
 private fun isIgnoringBatteryOptimizations(context: Context): Boolean =
     context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
 
@@ -71,15 +74,16 @@ fun FirstStartupPermissionsFlow(onComplete: () -> Unit) {
     }
 
     var stepIndex by rememberSaveable { mutableIntStateOf(0) }
+    val currentStepIndex = clampStartupStepIndex(stepIndex, steps)
     var notificationsDenied by rememberSaveable { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
     val advance: () -> Unit = {
         if (!finished) {
-            if (stepIndex >= steps.lastIndex) {
+            if (currentStepIndex >= steps.lastIndex) {
                 finished = true
                 onComplete()
             } else {
-                stepIndex += 1
+                stepIndex = currentStepIndex + 1
             }
         }
     }
@@ -114,11 +118,11 @@ fun FirstStartupPermissionsFlow(onComplete: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "Step ${stepIndex + 1} of ${steps.size}",
+                text = "Step ${currentStepIndex + 1} of ${steps.size}",
                 style = MuseHubTextStyles.Meta,
                 color = colors.textTertiary,
             )
-            when (steps[stepIndex]) {
+            when (steps[currentStepIndex]) {
                 StartupPermissionStep.NOTIFICATIONS -> {
                     if (!notificationsDenied) {
                         Text("Allow notifications", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary)

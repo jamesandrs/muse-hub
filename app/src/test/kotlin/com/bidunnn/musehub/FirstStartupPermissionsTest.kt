@@ -36,4 +36,23 @@ class FirstStartupPermissionsTest {
             startupPermissionSteps(notificationsGranted = true, batteryOptimizationIgnored = true),
         )
     }
+
+    @Test
+    fun stepIndexIsClampedWhenStepsShrink() {
+        assertEquals(
+            0,
+            clampStartupStepIndex(stepIndex = 1, steps = listOf(StartupPermissionStep.BACKGROUND)),
+        )
+        assertEquals(
+            0,
+            clampStartupStepIndex(stepIndex = 3, steps = emptyList()),
+        )
+        assertEquals(
+            1,
+            clampStartupStepIndex(
+                stepIndex = 1,
+                steps = listOf(StartupPermissionStep.NOTIFICATIONS, StartupPermissionStep.BACKGROUND),
+            ),
+        )
+    }
 }

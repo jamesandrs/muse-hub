@@ -168,8 +168,10 @@ class BackupBenchmarkTest {
         endNanos: Long,
         samples: MutableMap<Pair<BackupOperation, BackupPhase>, MutableList<Long>>,
     ) {
+        val seen = mutableSetOf<BackupPhase>()
         events.forEachIndexed { index, event ->
-            val end = events.getOrNull(index + 1)?.nanos ?: endNanos
+            if (!seen.add(event.phase)) return@forEachIndexed
+            val end = events.drop(index + 1).firstOrNull { it.phase != event.phase }?.nanos ?: endNanos
             val durationMs = (end - event.nanos) / 1_000_000L
             samples.getOrPut(operation to event.phase) { mutableListOf() } += durationMs
         }

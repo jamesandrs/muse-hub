@@ -32,6 +32,16 @@ import kotlinx.serialization.encodeToString
 
 data class RestoreSummary(val accountsAdded: Int, val rulesAdded: Int, val droppedBlockedRules: Int, val scope: BackupScope)
 
+internal suspend fun <T> withWipedPassphrase(
+    passphrase: CharArray,
+    operationMutex: Mutex,
+    block: suspend () -> T,
+): T = try {
+    operationMutex.withLock { block() }
+} finally {
+    passphrase.fill('\u0000')
+}
+
 @Singleton
 class BackupService @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -48,9 +58,8 @@ class BackupService @Inject constructor(
         singleAccountId: String? = null,
         includeCookies: Boolean = false,
         onProgress: (BackupProgress) -> Unit = {},
-    ): AppResult<Unit> = operationMutex.withLock {
-        try {
-            withContext(Dispatchers.Default) {
+    ): AppResult<Unit> = withWipedPassphrase(passphrase, operationMutex) {
+        withContext(Dispatchers.Default) {
                 onProgress(BackupProgress(BackupOperation.EXPORT, BackupPhase.SNAPSHOT))
                 val payloadResult = withContext(Dispatchers.IO) {
                     buildPayload(scope, singleAccountId, includeCookies)
@@ -96,9 +105,6 @@ class BackupService @Inject constructor(
                     }
                 }
             }
-        } finally {
-            passphrase.fill('\u0000')
-        }
     }
 
     suspend fun importFromUri(
@@ -106,9 +112,8 @@ class BackupService @Inject constructor(
         passphrase: CharArray,
         mode: RestoreMode,
         onProgress: (BackupProgress) -> Unit = {},
-    ): AppResult<RestoreSummary> = operationMutex.withLock {
-        try {
-            withContext(Dispatchers.Default) {
+    ): AppResult<RestoreSummary> = withWipedPassphrase(passphrase, operationMutex) {
+        withContext(Dispatchers.Default) {
                 onProgress(BackupProgress(BackupOperation.IMPORT, BackupPhase.READ))
                 val bytes = withContext(Dispatchers.IO) {
                     readBackupBytes(uri, onProgress)
@@ -162,9 +167,6 @@ class BackupService @Inject constructor(
                     ),
                 )
             }
-        } finally {
-            passphrase.fill('\u0000')
-        }
     }
 
     private suspend fun applyRestore(
