@@ -15,9 +15,27 @@ class InMemorySecretVault : SecretVault {
         AppResult.Success(Unit)
     }
 
+    override suspend fun putAll(entries: Map<String, String>): AppResult<Unit> = mutex.withLock {
+        for (ref in entries.keys) {
+            validateSecretRef(ref)?.let { return AppResult.Failure(AppError.Validation(it)) }
+        }
+        if (entries.isNotEmpty()) store.putAll(entries)
+        AppResult.Success(Unit)
+    }
+
     override suspend fun get(ref: String): AppResult<String?> = mutex.withLock {
         validateSecretRef(ref)?.let { return AppResult.Failure(AppError.Validation(it)) }
         AppResult.Success(store[ref])
+    }
+
+    override suspend fun getAll(refs: Set<String>): AppResult<Map<String, String>> = mutex.withLock {
+        for (ref in refs) {
+            validateSecretRef(ref)?.let { return AppResult.Failure(AppError.Validation(it)) }
+        }
+        if (refs.isEmpty()) return@withLock AppResult.Success(emptyMap())
+        val out = linkedMapOf<String, String>()
+        for (ref in refs) store[ref]?.let { out[ref] = it }
+        AppResult.Success(out)
     }
 
     override suspend fun remove(ref: String): AppResult<Unit> = mutex.withLock {

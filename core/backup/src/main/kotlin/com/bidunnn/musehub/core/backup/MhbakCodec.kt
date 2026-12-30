@@ -43,7 +43,7 @@ object MhbakCodec {
         iterations: Int = DEFAULT_ITERATIONS,
     ): AppResult<ByteArray> {
         try {
-            if (passphrase.isEmpty() || String(passphrase).isBlank()) {
+            if (passphrase.all { it.isWhitespace() }) {
                 return AppResult.Failure(AppError.Validation("Passphrase cannot be blank"))
             }
             if (iterations !in MIN_ITERATIONS..MAX_ITERATIONS) {
@@ -88,11 +88,12 @@ object MhbakCodec {
             if (blob.size < HEADER_LEN + TAG_BYTES) {
                 return AppResult.Failure(AppError.Security("Backup file is truncated or corrupt"))
             }
-            if (!blob.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)) {
-                return AppResult.Failure(AppError.Security("Not a valid .mhbak archive"))
+            for (i in MAGIC.indices) {
+                if (blob[i] != MAGIC[i]) {
+                    return AppResult.Failure(AppError.Security("Not a valid .mhbak archive"))
+                }
             }
-            val header = blob.copyOfRange(0, HEADER_LEN)
-            val bb = ByteBuffer.wrap(header)
+            val bb = ByteBuffer.wrap(blob, 0, HEADER_LEN)
             bb.position(MAGIC.size)
             val version = bb.get()
             if (version != FORMAT_VERSION) {
@@ -113,12 +114,11 @@ object MhbakCodec {
             if (payloadLen < TAG_BYTES || HEADER_LEN + payloadLen != blob.size) {
                 return AppResult.Failure(AppError.Security("Backup payload length mismatch"))
             }
-            val ct = blob.copyOfRange(HEADER_LEN, blob.size)
             val key = deriveKey(passphrase, salt, iterations)
             val cipher = Cipher.getInstance(CIPHER_MODE)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
-            cipher.updateAAD(header)
-            val plain = cipher.doFinal(ct)
+            cipher.updateAAD(blob, 0, HEADER_LEN)
+            val plain = cipher.doFinal(blob, HEADER_LEN, blob.size - HEADER_LEN)
             return AppResult.Success(DecodedMhbak(scope, includeCookies, plain.toString(Charsets.UTF_8)))
         } catch (_: GeneralSecurityException) {
             return AppResult.Failure(AppError.Security("Wrong passphrase or tampered backup"))

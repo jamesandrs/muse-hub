@@ -24,8 +24,14 @@ interface AccountDao {
     @Upsert
     suspend fun upsert(entity: AccountEntity)
 
+    @Upsert
+    suspend fun upsertAll(entities: List<AccountEntity>)
+
     @Query("DELETE FROM accounts WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM accounts WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<String>)
 
     @Query("UPDATE accounts SET isSleeping = :sleeping WHERE id = :id")
     suspend fun setSleeping(id: String, sleeping: Boolean)
@@ -57,6 +63,12 @@ interface FolderDao {
     @Upsert
     suspend fun upsert(folder: FolderEntity)
 
+    @Query("SELECT * FROM folders ORDER BY sortOrder ASC, name ASC")
+    suspend fun getAll(): List<FolderEntity>
+
+    @Upsert
+    suspend fun upsertAll(entities: List<FolderEntity>)
+
     @Query("DELETE FROM folders WHERE id = :id")
     suspend fun deleteById(id: String)
 }
@@ -72,8 +84,17 @@ interface TunnelDao {
     @Query("SELECT * FROM tunnel_configs WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): TunnelConfigEntity?
 
+    @Query("SELECT * FROM tunnel_configs ORDER BY id ASC")
+    suspend fun getAll(): List<TunnelConfigEntity>
+
+    @Query("SELECT id FROM tunnel_configs")
+    suspend fun getAllIds(): List<String>
+
     @Upsert
     suspend fun upsert(config: TunnelConfigEntity)
+
+    @Upsert
+    suspend fun upsertAll(entities: List<TunnelConfigEntity>)
 
     @Query("DELETE FROM tunnel_configs WHERE id = :id")
     suspend fun deleteById(id: String)
@@ -90,11 +111,23 @@ interface ApprovalDao {
     @Query("SELECT * FROM approval_rules WHERE accountId = :accountId")
     suspend fun getRules(accountId: String): List<ApprovalRuleEntity>
 
+    @Query("SELECT * FROM approval_rules")
+    suspend fun getAllRules(): List<ApprovalRuleEntity>
+
+    @Query("SELECT * FROM approval_rules WHERE accountId IN (:accountIds)")
+    suspend fun getRulesForAccounts(accountIds: List<String>): List<ApprovalRuleEntity>
+
     @Upsert
     suspend fun upsertRule(rule: ApprovalRuleEntity)
 
+    @Upsert
+    suspend fun upsertRules(rules: List<ApprovalRuleEntity>)
+
     @Query("DELETE FROM approval_rules WHERE id = :id")
     suspend fun deleteRule(id: String)
+
+    @Query("DELETE FROM approval_rules WHERE accountId IN (:accountIds)")
+    suspend fun deleteRulesForAccounts(accountIds: List<String>)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAuditIgnore(event: AuditEventEntity): Long
@@ -114,8 +147,14 @@ interface VaultDao {
     @Query("SELECT * FROM skills_prompts WHERE kind = :kind ORDER BY isPinned DESC, updatedAtMs DESC")
     fun observeByKind(kind: SkillKind): Flow<List<SkillPromptEntity>>
 
+    @Query("SELECT * FROM skills_prompts ORDER BY isPinned DESC, updatedAtMs DESC")
+    suspend fun getAll(): List<SkillPromptEntity>
+
     @Upsert
     suspend fun upsert(item: SkillPromptEntity)
+
+    @Upsert
+    suspend fun upsertAll(items: List<SkillPromptEntity>)
 
     @Query("DELETE FROM skills_prompts WHERE id = :id")
     suspend fun deleteById(id: String)
@@ -126,8 +165,14 @@ interface TaskDao {
     @Query("SELECT * FROM task_board ORDER BY updatedAtMs DESC")
     fun observeAll(): Flow<List<TaskBoardEntity>>
 
+    @Query("SELECT * FROM task_board ORDER BY updatedAtMs DESC")
+    suspend fun getAll(): List<TaskBoardEntity>
+
     @Upsert
     suspend fun upsert(task: TaskBoardEntity)
+
+    @Upsert
+    suspend fun upsertAll(tasks: List<TaskBoardEntity>)
 
     @Query("UPDATE task_board SET status = :status, updatedAtMs = :updatedAtMs WHERE id = :id")
     suspend fun updateStatus(id: String, status: TaskStatus, updatedAtMs: Long)

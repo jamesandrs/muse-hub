@@ -44,11 +44,45 @@ class KeystoreSecretVault @Inject constructor(
         }
     }
 
+    override suspend fun putAll(entries: Map<String, String>): AppResult<Unit> = mutex.withLock {
+        for (ref in entries.keys) {
+            validateSecretRef(ref)?.let { return AppResult.Failure(AppError.Validation(it)) }
+        }
+        if (entries.isEmpty()) return@withLock AppResult.Success(Unit)
+        withContext(Dispatchers.IO) {
+            val map = when (val loaded = loadMapLocked()) {
+                is AppResult.Success -> loaded.value
+                is AppResult.Failure -> return@withContext loaded
+            }
+            val next = map.toMutableMap().apply { putAll(entries) }
+            persistLocked(next).also { result ->
+                if (result is AppResult.Success) cache = next
+            }
+        }
+    }
+
     override suspend fun get(ref: String): AppResult<String?> = mutex.withLock {
         validateSecretRef(ref)?.let { return AppResult.Failure(AppError.Validation(it)) }
         withContext(Dispatchers.IO) {
             when (val loaded = loadMapLocked()) {
                 is AppResult.Success -> AppResult.Success(loaded.value[ref])
+                is AppResult.Failure -> loaded
+            }
+        }
+    }
+
+    override suspend fun getAll(refs: Set<String>): AppResult<Map<String, String>> = mutex.withLock {
+        for (ref in refs) {
+            validateSecretRef(ref)?.let { return AppResult.Failure(AppError.Validation(it)) }
+        }
+        if (refs.isEmpty()) return@withLock AppResult.Success(emptyMap())
+        withContext(Dispatchers.IO) {
+            when (val loaded = loadMapLocked()) {
+                is AppResult.Success -> {
+                    val out = linkedMapOf<String, String>()
+                    for (ref in refs) loaded.value[ref]?.let { out[ref] = it }
+                    AppResult.Success(out)
+                }
                 is AppResult.Failure -> loaded
             }
         }
