@@ -33,9 +33,48 @@ class SessionCookieImportParserTest {
         assertTrue(fList.first { it.name == "hatch_sess" }.httpOnly)
     }
 
+    private fun sessionCookie(raw: String): ImportedCookie {
+        val parsed = SessionCookieImportParser.parse(raw)
+        assertTrue("expected success for input", parsed is AppResult.Success)
+        val list = (parsed as AppResult.Success).value
+        assertEquals(1, list.size)
+        return list[0]
+    }
+
+    @Test fun parseSessionIdAcceptsPlainKeyValueAndJson() {
+        assertEquals("ses_abc123", (SessionCookieImportParser.parseSessionId("session=ses_abc123") as AppResult.Success).value)
+        assertEquals("ses_abc123", (SessionCookieImportParser.parseSessionId("""{"session":"ses_abc123"}""") as AppResult.Success).value)
+        assertEquals("ses_abc123", (SessionCookieImportParser.parseSessionId("  session = ses_abc123  ") as AppResult.Success).value)
+        val cookie = sessionCookie("session=ses_abc123")
+        assertEquals("hatch_sess", cookie.name)
+        assertEquals("ses_abc123", cookie.value)
+        assertTrue(cookie.httpOnly)
+        assertTrue(cookie.secure)
+        assertEquals("ses_abc123", sessionCookie("""{"session":"ses_abc123"}""").value)
+        assertEquals("ses_abc123", sessionCookie("\n\n  session=ses_abc123 \n").value)
+        assertEquals("ses_abc123", sessionCookie("{\n  \"session\": \"ses_abc123\"\n}").value)
+    }
+
+    @Test fun parseSessionIdRejectsBareEmptyAndMalformed() {
+        val invalid = listOf(
+            "", "  \n ", "ses_abc123", "session=", "session=  ", "session=abc123",
+            "session=ses_abc123; Evil=1", "session=ses_abc def", "session=ses_abc123\nextra",
+            """{"session":""}""", """{"session":"abc123"}""", """{"session":123}""",
+            """{"session":"ses_abc def"}""", """{"session":"ses_abc;Evil=1"}""",
+            """{"session":"ses_abc\ndef"}""", "not a session", "session:ses_abc123",
+        )
+        for (raw in invalid) {
+            val res = SessionCookieImportParser.parseSessionId(raw)
+            assertTrue("expected failure for <$raw>, got $res", res is AppResult.Failure)
+            val msg = (res as AppResult.Failure).error.message
+            assertTrue("actionable msg for <$raw>: $msg", msg.contains("session=ses_"))
+        }
+        assertTrue(SessionCookieImportParser.parse("ses_abc123") is AppResult.Failure)
+        assertTrue(SessionCookieImportParser.parse("session=abc123") is AppResult.Failure)
+    }
+
     @Test fun rejectsInvalidJsonEmptyAndStripsInjectionChars() {
         assertTrue(SessionCookieImportParser.parse("") is AppResult.Failure)
-        assertTrue(SessionCookieImportParser.parse("not json") is AppResult.Failure)
         assertTrue(SessionCookieImportParser.parse("[]") is AppResult.Failure)
         val inj = """[{"name":"hatch_sess","value":"ok; Evil=1","domain":".muse.ai"}]"""
         val list = (SessionCookieImportParser.parse(inj) as AppResult.Success).value

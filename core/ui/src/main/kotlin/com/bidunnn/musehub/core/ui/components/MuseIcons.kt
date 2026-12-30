@@ -145,3 +145,16 @@ fun MuseChevronRightIcon(tint: Color, modifier: Modifier = Modifier, size: Dp = 
         drawPath(path, tint, style = Stroke(s * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
+
+@Composable
+fun MuseChevronDownIcon(tint: Color, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+    Canvas(modifier.size(size)) {
+        val s = this.size.minDimension
+        val path = Path().apply {
+            moveTo(s * 0.22f, s * 0.36f)
+            lineTo(s * 0.50f, s * 0.66f)
+            lineTo(s * 0.78f, s * 0.36f)
+        }
+        drawPath(path, tint, style = Stroke(s * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
