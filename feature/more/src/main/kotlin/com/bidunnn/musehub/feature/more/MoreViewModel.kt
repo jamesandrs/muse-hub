@@ -71,7 +71,6 @@ class MoreViewModel @Inject constructor(
                     is AppResult.Failure -> toastManager.show(
                         "Export failed: ${res.error.message}",
                         ToastSeverity.ERROR,
-                        requiresAcknowledgment = true,
                     )
                 }
             },
@@ -102,7 +101,6 @@ class MoreViewModel @Inject constructor(
                     is AppResult.Failure -> toastManager.show(
                         "Import failed: ${res.error.message}",
                         ToastSeverity.ERROR,
-                        requiresAcknowledgment = true,
                     )
                 }
             },
@@ -131,7 +129,6 @@ class MoreViewModel @Inject constructor(
                 toastManager.show(
                     text = "$label failed unexpectedly",
                     severity = ToastSeverity.ERROR,
-                    requiresAcknowledgment = true,
                 )
             }
         }

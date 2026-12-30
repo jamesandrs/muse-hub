@@ -42,8 +42,6 @@ import com.bidunnn.musehub.core.automation.ApprovalCoordinator
 import com.bidunnn.musehub.core.automation.PendingApprovalStore
 import com.bidunnn.musehub.core.database.AccountDao
 import com.bidunnn.musehub.core.security.PrivacyWindowHelper
-import com.bidunnn.musehub.core.ui.feedback.ToastHost
-import com.bidunnn.musehub.core.ui.feedback.ToastManager
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
 import com.bidunnn.musehub.core.ui.theme.ThemeMode
@@ -64,7 +62,6 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var pendingApprovalStore: PendingApprovalStore
     @Inject lateinit var accountDao: AccountDao
     @Inject lateinit var notifications: MuseHubNotifications
-    @Inject lateinit var toastManager: ToastManager
 
     private var deletionsDrained by mutableStateOf(false)
     private var isolationLabel by mutableStateOf("Run test")
@@ -179,7 +176,6 @@ class MainActivity : ComponentActivity() {
                             onRunIsolationSelfTest = ::runSelfTest,
                         )
                     }
-                    ToastHost(toastManager)
                 }
             }
         }
