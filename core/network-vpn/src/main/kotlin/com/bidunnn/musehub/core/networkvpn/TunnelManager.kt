@@ -44,15 +44,21 @@ class TunnelManager @Inject constructor(
         preferredRegionCode: String,
         requireExactRegion: Boolean = false,
     ): AppResult<TunnelState> {
+        val target = when (val checked = ExitVerificationGate.validateTarget(preferredRegionCode, registry)) {
+            is AppResult.Failure -> {
+                updateState(accountId, TunnelState.FailedBlocked(preferredRegionCode.trim().uppercase(), null, checked.error.message))
+                return checked
+            }
+            is AppResult.Success -> checked.value
+        }
         if (prepareVpnConsent() != null) {
             return AppResult.Failure(AppError.Security("VPN permission consent required"))
         }
         updateState(accountId, TunnelState.Connecting)
         val reg = loadOrRegisterWarp(accountId) ?: return AppResult.Failure(
             AppError.Network("Could not register free Cloudflare WARP account"),
-        ).also { updateState(accountId, TunnelState.FailedBlocked(preferredRegionCode, null, it.error.message)) }
+        ).also { updateState(accountId, TunnelState.FailedBlocked(target, null, it.error.message)) }
 
-        var lastSupported: TunnelState.VerifiedConnected? = null
         var lastBlocked: TunnelState.FailedBlocked? = null
         var lastTraceErr: String? = null
 
@@ -65,35 +71,26 @@ class TunnelManager @Inject constructor(
             }
             updateState(accountId, TunnelState.Verifying)
             delay(1_500L)
-            when (val probe = TraceVerifier.probeThroughLocalProxy(port = 0, proxyType = Proxy.Type.DIRECT, timeoutMs = 6_000)) {
-                is AppResult.Success -> {
-                    val (trace, rttMs) = probe.value
-                    val exact = trace.countryCode.equals(preferredRegionCode, ignoreCase = true)
-                    val supported = registry.isSupportedCountry(trace.countryCode)
-                    if (exact || (!requireExactRegion && supported)) {
-                        val ok = TunnelState.VerifiedConnected(trace, rttMs)
-                        updateState(accountId, ok)
-                        return AppResult.Success(ok)
-                    }
-                    if (supported && lastSupported == null) {
-                        lastSupported = TunnelState.VerifiedConnected(trace, rttMs)
-                    }
-                    val msg = if (supported) {
-                        "WARP exited in ${trace.countryCode} (${trace.colo}), expected $preferredRegionCode"
-                    } else {
-                        "WARP exited in ${trace.countryCode} (${trace.colo}) — not a Muse-supported country on this ISP. Use a SG/US/JP proxy or WireGuard .conf."
-                    }
-                    lastBlocked = TunnelState.FailedBlocked(preferredRegionCode, trace.countryCode, msg)
+            val evaluated = ExitVerificationGate.verifyWithRetry(
+                targetCountry = target,
+                allowAnySupported = !requireExactRegion,
+                registry = registry,
+                maxRetries = 0,
+                stallTimeoutMs = 6_000L,
+                probe = { TraceVerifier.probeThroughLocalProxy(port = 0, proxyType = Proxy.Type.DIRECT, timeoutMs = 6_000) },
+                onState = { updateState(accountId, it) },
+            )
+            when (evaluated) {
+                is TunnelState.VerifiedConnected -> return AppResult.Success(evaluated)
+                is TunnelState.FailedBlocked -> {
+                    lastBlocked = evaluated
+                    lastTraceErr = evaluated.reason
                 }
-                is AppResult.Failure -> lastTraceErr = probe.error.message
+                else -> Unit
             }
         }
-        if (lastSupported != null && !requireExactRegion) {
-            updateState(accountId, lastSupported)
-            return AppResult.Success(lastSupported)
-        }
         val finalBlocked = lastBlocked ?: TunnelState.FailedBlocked(
-            preferredRegionCode, null, lastTraceErr ?: "WARP could not verify trace on any Cloudflare endpoint",
+            target, null, lastTraceErr ?: "WARP could not verify trace on any Cloudflare endpoint",
         )
         updateState(accountId, finalBlocked)
         return AppResult.Success(finalBlocked)
@@ -118,6 +115,34 @@ class TunnelManager @Inject constructor(
         }
     }
 
+    suspend fun retryTunnel(
+        accountId: String,
+        targetCountry: String,
+        allowAnySupported: Boolean,
+    ): AppResult<TunnelState> {
+        val target = when (val checked = ExitVerificationGate.validateTarget(targetCountry, registry)) {
+            is AppResult.Failure -> {
+                val blocked = TunnelState.FailedBlocked(targetCountry.trim().uppercase(), null, checked.error.message)
+                updateState(accountId, blocked)
+                return AppResult.Success(blocked)
+            }
+            is AppResult.Success -> checked.value
+        }
+        val binding = when (val loaded = bindingStore.loadActiveConf(accountId)) {
+            is AppResult.Failure -> return loaded
+            is AppResult.Success -> loaded.value
+        }
+        if (binding != null) {
+            return startWireGuardAndVerify(accountId, binding.confText, target, allowAnySupported)
+        }
+        if (warpIdentityManager.loadRegistration(accountId) != null) {
+            return autoConnectWarp(accountId, target, requireExactRegion = !allowAnySupported)
+        }
+        val blocked = TunnelState.FailedBlocked(target, null, "No saved .conf or WARP identity to retry")
+        updateState(accountId, blocked)
+        return AppResult.Success(blocked)
+    }
+
     private suspend fun loadOrRegisterWarp(accountId: String): WarpRegistration? {
         warpIdentityManager.loadRegistration(accountId)?.let { return it }
         return when (val fresh = WarpAutoRegistrar.registerFreeAccount()) {
@@ -128,50 +153,72 @@ class TunnelManager @Inject constructor(
 
     suspend fun startAndVerifyProxy(accountId: String, config: ResolvedTunnelConfig): AppResult<LocalProxyEndpoint> {
         val upstream = config.upstreamProxy ?: return AppResult.Failure(AppError.Validation("Proxy upstream missing"))
+        val target = when (val checked = ExitVerificationGate.validateTarget(config.targetRegionCode, registry)) {
+            is AppResult.Failure -> {
+                updateState(accountId, TunnelState.FailedBlocked(config.targetRegionCode.trim().uppercase(), null, checked.error.message))
+                return checked
+            }
+            is AppResult.Success -> checked.value
+        }
         stopAccount(accountId)
         updateState(accountId, TunnelState.Connecting)
         val relay = LocalProxyRelay(upstream = upstream, requestedPort = config.preferredLocalPort, onAuthFailure = { _lastAuthError.value = it })
         val ep = when (val started = relay.start()) {
             is AppResult.Success -> started.value
             is AppResult.Failure -> {
-                updateState(accountId, TunnelState.FailedBlocked(config.targetRegionCode, null, started.error.message))
+                updateState(accountId, TunnelState.FailedBlocked(target, null, started.error.message))
                 return started
             }
         }
         relays[accountId] = relay
         endpoints[accountId] = ep
         updateState(accountId, TunnelState.Verifying)
-        return when (val probe = TraceVerifier.probeThroughLocalProxy(port = ep.port)) {
-            is AppResult.Success -> {
-                val evaluated = FailClosedGuard.evaluate(probe.value.first, config.targetRegionCode, config.allowAnySupportedRegion, registry, probe.value.second)
-                updateState(accountId, evaluated)
-                if (evaluated is TunnelState.VerifiedConnected) AppResult.Success(ep)
-                else AppResult.Failure(AppError.Network((evaluated as TunnelState.FailedBlocked).reason))
-            }
-            is AppResult.Failure -> {
-                val reason = _lastAuthError.value ?: probe.error.message
-                updateState(accountId, TunnelState.FailedBlocked(config.targetRegionCode, null, reason))
-                probe
-            }
+        val evaluated = ExitVerificationGate.verifyWithRetry(
+            targetCountry = target,
+            allowAnySupported = config.allowAnySupportedRegion,
+            registry = registry,
+            probe = { TraceVerifier.probeThroughLocalProxy(port = ep.port) },
+            onState = { updateState(accountId, it) },
+        )
+        val authFailure = _lastAuthError.value
+        val finalState = if (evaluated is TunnelState.FailedBlocked && authFailure != null) {
+            TunnelState.FailedBlocked(evaluated.expectedRegion, evaluated.detectedRegion, authFailure)
+        } else {
+            evaluated
+        }
+        updateState(accountId, finalState)
+        return if (finalState is TunnelState.VerifiedConnected) {
+            AppResult.Success(ep)
+        } else {
+            AppResult.Failure(AppError.Network((finalState as TunnelState.FailedBlocked).reason))
         }
     }
 
     suspend fun startWireGuardAndVerify(accountId: String, confText: String, targetRegionCode: String, allowAnySupported: Boolean): AppResult<TunnelState> {
+        val target = when (val checked = ExitVerificationGate.validateTarget(targetRegionCode, registry)) {
+            is AppResult.Failure -> {
+                updateState(accountId, TunnelState.FailedBlocked(targetRegionCode.trim().uppercase(), null, checked.error.message))
+                return checked
+            }
+            is AppResult.Success -> checked.value
+        }
         updateState(accountId, TunnelState.Connecting)
         return when (val up = wireGuardEngine.startFromConfigText(confText)) {
             is AppResult.Success -> {
                 updateState(accountId, TunnelState.Verifying)
                 delay(1_500L)
-                val directTrace = TraceVerifier.probeThroughLocalProxy(port = 0, proxyType = Proxy.Type.DIRECT)
-                val next = when (directTrace) {
-                    is AppResult.Success -> FailClosedGuard.evaluate(directTrace.value.first, targetRegionCode, allowAnySupported, registry, directTrace.value.second)
-                    is AppResult.Failure -> TunnelState.FailedBlocked(targetRegionCode, null, directTrace.error.message)
-                }
+                val next = ExitVerificationGate.verifyWithRetry(
+                    targetCountry = target,
+                    allowAnySupported = allowAnySupported,
+                    registry = registry,
+                    probe = { TraceVerifier.probeThroughLocalProxy(port = 0, proxyType = Proxy.Type.DIRECT) },
+                    onState = { updateState(accountId, it) },
+                )
                 updateState(accountId, next)
                 AppResult.Success(next)
             }
             is AppResult.Failure -> {
-                updateState(accountId, TunnelState.FailedBlocked(targetRegionCode, null, up.error.message))
+                updateState(accountId, TunnelState.FailedBlocked(target, null, up.error.message))
                 up
             }
         }

@@ -146,6 +146,23 @@ class WorkspaceViewModel @Inject constructor(
     }
     fun dismissExternalPrompt() { _externalPrompt.value = null }
 
+    fun retryTunnel(account: AccountEntity) {
+        viewModelScope.launch {
+            val target = regionRegistry.findById(account.regionPresetId)?.countryCode ?: "SG"
+            when (val result = tunnelManager.retryTunnel(account.id, target, allowAnySupported = false)) {
+                is AppResult.Success -> when (val state = result.value) {
+                    is TunnelState.VerifiedConnected -> toastManager.show(
+                        "Tunnel verified: ${state.trace.countryCode} (${state.trace.colo}) · ${state.rttMs} ms",
+                        ToastSeverity.SUCCESS,
+                    )
+                    is TunnelState.FailedBlocked -> toastManager.show(state.reason, ToastSeverity.ERROR)
+                    else -> Unit
+                }
+                is AppResult.Failure -> toastManager.show(result.error.message, ToastSeverity.ERROR)
+            }
+        }
+    }
+
     fun importSessionJson(account: AccountEntity, rawJson: String) {
         when (val parsed = SessionCookieImportParser.parse(rawJson)) {
             is AppResult.Failure -> toastManager.show(parsed.error.message, ToastSeverity.ERROR)

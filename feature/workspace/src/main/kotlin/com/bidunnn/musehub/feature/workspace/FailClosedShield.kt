@@ -25,6 +25,7 @@ import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
 @Composable
 fun FailClosedShield(
     state: TunnelState.FailedBlocked,
+    onRetryTunnel: () -> Unit,
     onOpenNetwork: () -> Unit,
     onSleepProfile: () -> Unit,
 ) {
@@ -42,11 +43,14 @@ fun FailClosedShield(
                 DiffRow("Detected", state.detectedRegion ?: "Blocked", colors.statusDanger)
             }
             Text(state.reason, style = MuseHubTextStyles.Meta, color = colors.statusDanger)
-            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(colors.ctaContainer).clickable(onClick = onOpenNetwork), contentAlignment = Alignment.Center) {
-                Text("Switch endpoint / region", style = MuseHubTextStyles.Control, color = colors.ctaOnContainer)
+            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(colors.ctaContainer).clickable(onClick = onRetryTunnel), contentAlignment = Alignment.Center) {
+                Text("Retry tunnel", style = MuseHubTextStyles.Control, color = colors.ctaOnContainer)
+            }
+            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(colors.bgWell).clickable(onClick = onOpenNetwork), contentAlignment = Alignment.Center) {
+                Text("Switch endpoint / region", style = MuseHubTextStyles.Control, color = colors.textPrimary)
             }
             Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onSleepProfile), contentAlignment = Alignment.Center) {
-                Text("Sleep profile & return home", style = MuseHubTextStyles.Control, color = colors.textSecondary)
+                Text("Sleep profile", style = MuseHubTextStyles.Control, color = colors.textSecondary)
             }
         }
     }

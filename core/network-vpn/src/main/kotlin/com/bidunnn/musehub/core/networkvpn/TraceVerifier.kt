@@ -19,6 +19,7 @@ data class ExitTrace(
 
 object TraceVerifier {
     const val TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace"
+    val TRACE_URLS: List<String> = listOf(TRACE_URL, "https://1.1.1.1/cdn-cgi/trace")
 
     fun parse(raw: String): AppResult<ExitTrace> {
         val map = raw.lineSequence()
@@ -47,29 +48,35 @@ object TraceVerifier {
         port: Int,
         proxyType: Proxy.Type = Proxy.Type.HTTP,
         timeoutMs: Int = 8_000,
+        traceUrls: List<String> = TRACE_URLS,
     ): AppResult<Pair<ExitTrace, Int>> = withContext(Dispatchers.IO) {
         val proxy = if (proxyType == Proxy.Type.DIRECT) Proxy.NO_PROXY else Proxy(proxyType, InetSocketAddress(host, port))
-        val startNs = System.nanoTime()
-        val conn = (URL(TRACE_URL).openConnection(proxy) as HttpURLConnection).apply {
-            connectTimeout = timeoutMs
-            readTimeout = timeoutMs
-            useCaches = false
-        }
-        try {
-            conn.connect()
-            if (conn.responseCode !in 200..299) {
-                return@withContext AppResult.Failure(AppError.Network("Trace HTTP ${conn.responseCode}"))
+        var lastError: AppError? = null
+        for (traceUrl in traceUrls) {
+            val startNs = System.nanoTime()
+            val conn = (URL(traceUrl).openConnection(proxy) as HttpURLConnection).apply {
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                useCaches = false
             }
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
-            val rttMs = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
-            when (val parsed = parse(text)) {
-                is AppResult.Success -> AppResult.Success(parsed.value to rttMs)
-                is AppResult.Failure -> parsed
+            try {
+                conn.connect()
+                if (conn.responseCode !in 200..299) {
+                    lastError = AppError.Network("Trace HTTP ${conn.responseCode}")
+                    continue
+                }
+                val text = conn.inputStream.bufferedReader().use { it.readText() }
+                val rttMs = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
+                when (val parsed = parse(text)) {
+                    is AppResult.Success -> return@withContext AppResult.Success(parsed.value to rttMs)
+                    is AppResult.Failure -> lastError = parsed.error
+                }
+            } catch (e: Exception) {
+                lastError = AppError.Network("Trace probe failed: ${e.javaClass.simpleName}")
+            } finally {
+                conn.disconnect()
             }
-        } catch (e: Exception) {
-            AppResult.Failure(AppError.Network("Trace probe failed: ${e.javaClass.simpleName}"))
-        } finally {
-            conn.disconnect()
         }
+        AppResult.Failure(lastError ?: AppError.Network("Trace probe failed"))
     }
 }
