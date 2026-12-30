@@ -67,6 +67,7 @@ import com.bidunnn.musehub.core.database.AutoApproveLevel
 import com.bidunnn.musehub.core.database.DownloadRecordEntity
 import com.bidunnn.musehub.core.database.IsolationMode
 import com.bidunnn.musehub.core.networkvpn.TunnelState
+import com.bidunnn.musehub.core.ui.components.MuseChevronDownIcon
 import com.bidunnn.musehub.core.ui.components.MuseLockIcon
 import com.bidunnn.musehub.core.ui.components.MuseSwitch
 import com.bidunnn.musehub.core.ui.components.QuotaRingAvatar
@@ -157,7 +158,10 @@ fun WorkspaceRoute(
                 if (account != null) {
                     QuotaRingAvatar(account.displayName, account.quotaWeeklyPercent, account.isSleeping, WorkspacePalette[Math.floorMod(account.sortOrder, WorkspacePalette.size)], size = 30.dp)
                     Column(Modifier.weight(1f)) {
-                        Text("${account.displayName} v", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary, maxLines = 1)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(account.displayName, style = MuseHubTextStyles.RowTitle, color = colors.textPrimary, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                            MuseChevronDownIcon(tint = colors.textSecondary, size = 14.dp)
+                        }
                         val modeLabel = if (account.isolationMode == IsolationMode.DEDICATED_SLOT) "Slot" else "Shared"
                         val sub = if (currentHost.isNotBlank()) "$currentHost · ${account.regionPresetId.uppercase()}" else "${account.regionPresetId.uppercase()} · $modeLabel · ${account.autoApproveLevel.name}"
                         Text(sub, style = MuseHubTextStyles.Meta, color = colors.textTertiary, maxLines = 1)
@@ -251,11 +255,11 @@ fun WorkspaceRoute(
         AlertDialog(
             onDismissRequest = { showImportSession = false },
             containerColor = colors.bgSurface,
-            title = { Text("Import session (JSON)", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary) },
+            title = { Text("Import session", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Paste Cookie-Editor JSON array, {cookies:[...]}, or {hatch_sess:...}. Stored strictly in ${account.displayName}.", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
-                    OutlinedTextField(jsonInput, { jsonInput = it }, label = { Text("Cookie JSON") }, maxLines = 6, modifier = Modifier.fillMaxWidth())
+                    Text("Paste session=ses_…, {\"session\":\"ses_…\"}, Cookie-Editor JSON, or {hatch_sess:...}. Stored strictly in ${account.displayName}.", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+                    OutlinedTextField(jsonInput, { jsonInput = it }, label = { Text("Session or cookie JSON") }, maxLines = 6, modifier = Modifier.fillMaxWidth())
                     TextButton(onClick = { jsonPicker.launch(arrayOf("application/json", "text/*", "*/*")) }) { Text("Pick .json file instead", color = colors.statusOk) }
                 }
             },

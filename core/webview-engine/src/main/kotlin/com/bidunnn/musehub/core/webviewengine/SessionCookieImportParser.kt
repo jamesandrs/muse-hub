@@ -42,9 +42,45 @@ object SessionCookieImportParser {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val httpOnlyNames = setOf("hatch_sess", "hatch_vml", "hatch_native_auth_device", "xs", "c_user", "sessionid")
 
+    private val sessionIdPattern = Regex("""^ses_[A-Za-z0-9._-]+$""")
+    private val plainSessionPattern = Regex("""(?s)^session\s*=\s*(\S+)\s*$""")
+
+    /** Accepts exactly `session=ses_…` or `{"session":"ses_…"}` (whitespace-tolerant). Bare `ses_…` is rejected. */
+    fun parseSessionId(raw: String): AppResult<String> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return sessionFail()
+        val candidate: String = when {
+            trimmed.startsWith("{") -> {
+                val el = try { json.parseToJsonElement(trimmed) } catch (_: Exception) { return sessionFail() }
+                val obj = el as? JsonObject ?: return sessionFail()
+                if (!obj.containsKey("session")) return sessionFail()
+                (obj["session"] as? JsonPrimitive)?.contentOrNull ?: return sessionFail()
+            }
+            trimmed.startsWith("session") -> {
+                plainSessionPattern.matchEntire(trimmed)?.groupValues?.getOrNull(1) ?: return sessionFail()
+            }
+            else -> return sessionFail()
+        }
+        if (!sessionIdPattern.matches(candidate)) return sessionFail()
+        return AppResult.Success(candidate)
+    }
+
+    private fun sessionFail(): AppResult.Failure =
+        AppResult.Failure(AppError.Validation(sessionHelp()))
+
+    private fun sessionHelp(): String =
+        "Invalid session. Paste session=ses_… or {\"session\": \"ses_…\"} (exactly one line)."
+
     fun parse(rawJson: String): AppResult<List<ImportedCookie>> {
         val trimmed = rawJson.trim()
         if (trimmed.isEmpty()) return fail("Session JSON is empty")
+        val sessionId = parseSessionId(trimmed)
+        if (sessionId is AppResult.Success) {
+            return AppResult.Success(listOf(ImportedCookie(name = "hatch_sess", value = sessionId.value, domain = ".muse.ai", path = "/", secure = true, httpOnly = true)))
+        }
+        val looksLikeSessionAttempt = trimmed.startsWith("session") ||
+            (trimmed.startsWith("{") && trimmed.contains("\"session\""))
+        if (looksLikeSessionAttempt) return fail(sessionHelp())
         val root: JsonElement = try {
             json.parseToJsonElement(trimmed)
         } catch (_: Exception) {
