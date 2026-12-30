@@ -21,3 +21,6 @@ captures/
 
 # fish
 *.fish
+
+# git worktrees (local isolation, never committed)
+.worktrees/
