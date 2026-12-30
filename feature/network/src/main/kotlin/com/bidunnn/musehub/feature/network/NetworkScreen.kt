@@ -19,10 +19,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,32 +40,49 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bidunnn.musehub.core.common.SupportedRegionRegistry
+import com.bidunnn.musehub.core.database.IsolationMode
 import com.bidunnn.musehub.core.networkvpn.TunnelState
 import com.bidunnn.musehub.core.ui.components.MuseSwitch
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
 
+private enum class PendingAction { CONNECT, CONF, MANUAL, RETRY }
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
     val colors = MuseHubTheme.colors
+    val registry = remember { SupportedRegionRegistry.loadBundled() }
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val states by viewModel.states.collectAsStateWithLifecycle()
     val pickedConfName by viewModel.pickedConfName.collectAsStateWithLifecycle()
     val openPorts by viewModel.openLocalPorts.collectAsStateWithLifecycle()
     val allowAny by viewModel.allowAnySupported.collectAsStateWithLifecycle()
     val killSwitch by viewModel.killSwitch.collectAsStateWithLifecycle()
+    val warpPlusMasked by viewModel.warpPlusMasked.collectAsStateWithLifecycle()
+    val warpDeviceTag by viewModel.warpDeviceTag.collectAsStateWithLifecycle()
+    val bootstrapHandshake by viewModel.bootstrapHandshake.collectAsStateWithLifecycle()
 
     var selectedId by remember(accounts) { mutableStateOf(accounts.firstOrNull()?.id) }
     var proxyInput by remember { mutableStateOf("") }
     var wgInput by remember { mutableStateOf("") }
+    var showProxyPanel by remember { mutableStateOf(false) }
     var showManualWg by remember { mutableStateOf(false) }
-    var pendingAutoWarp by remember { mutableStateOf(false) }
+    var showRegionSheet by remember { mutableStateOf(false) }
+    var warpPlusInput by remember { mutableStateOf("") }
+    var pendingAction by remember { mutableStateOf<PendingAction?>(null) }
     var pendingConfUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingManualWg by remember { mutableStateOf(false) }
+
     val selectedAccount = accounts.firstOrNull { it.id == selectedId } ?: accounts.firstOrNull()
+    val state = selectedAccount?.let { states[it.id] } ?: TunnelState.Idle
 
     LaunchedEffect(selectedAccount?.id) {
         selectedAccount?.let(viewModel::restorePickedConf)
@@ -69,15 +91,16 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
     val vpnConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val acc = selectedAccount
         if (res.resultCode == Activity.RESULT_OK && acc != null) {
-            when {
-                pendingAutoWarp -> viewModel.connectAutoWarp(acc)
-                pendingConfUri != null -> viewModel.importWireGuardConfFile(acc, pendingConfUri!!)
-                pendingManualWg -> viewModel.connectWireGuard(acc, wgInput)
+            when (pendingAction) {
+                PendingAction.CONNECT -> viewModel.connectSelected(acc)
+                PendingAction.CONF -> pendingConfUri?.let { viewModel.importWireGuardConfFile(acc, it) }
+                PendingAction.MANUAL -> viewModel.connectWireGuard(acc, wgInput, "pasted.conf")
+                PendingAction.RETRY -> viewModel.retryTunnel(acc)
+                null -> Unit
             }
         }
-        pendingAutoWarp = false
+        pendingAction = null
         pendingConfUri = null
-        pendingManualWg = false
     }
 
     val confPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -86,131 +109,467 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
         val consent = viewModel.prepareVpnConsent()
         if (consent != null) {
             pendingConfUri = uri
+            pendingAction = PendingAction.CONF
             vpnConsent.launch(consent)
         } else {
             viewModel.importWireGuardConfFile(acc, uri)
         }
     }
 
-    LazyColumn(Modifier.fillMaxSize().background(colors.bgCanvas), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    fun startConnect() {
+        val acc = selectedAccount ?: return
+        val consent = viewModel.prepareVpnConsent()
+        if (consent != null) {
+            pendingAction = PendingAction.CONNECT
+            vpnConsent.launch(consent)
+        } else {
+            viewModel.connectSelected(acc)
+        }
+    }
+
+    fun startRetry() {
+        val acc = selectedAccount ?: return
+        val consent = viewModel.prepareVpnConsent()
+        if (consent != null) {
+            pendingAction = PendingAction.RETRY
+            vpnConsent.launch(consent)
+        } else {
+            viewModel.retryTunnel(acc)
+        }
+    }
+
+    val isVerified = state is TunnelState.VerifiedConnected
+    val isBlocked = state is TunnelState.FailedBlocked
+    val isBusy = state is TunnelState.Connecting || state is TunnelState.Verifying
+    val isActive = isVerified || isBusy || isBlocked
+    val statusColor = when {
+        isVerified -> colors.statusOk
+        isBlocked -> colors.statusDanger
+        isBusy -> colors.statusReview
+        else -> colors.textTertiary
+    }
+    val statusContainer = when {
+        isVerified -> colors.statusOkContainer
+        isBlocked -> colors.statusDangerContainer
+        isBusy -> colors.statusReviewContainer
+        else -> colors.bgWell
+    }
+    val heroBorder = when {
+        isVerified -> colors.statusOk
+        isBlocked -> colors.statusDanger
+        else -> colors.borderSubtle
+    }
+    val selectedCountry = selectedAccount?.let { registry.findById(it.regionPresetId)?.countryCode }
+    val pills = NetworkStateMapper.exitPills(registry, selectedCountry)
+    val allCountries = remember(registry) { registry.allRegions().distinctBy { it.countryCode }.sortedBy { it.countryName } }
+    val rttLine = buildString {
+        append(if (state is TunnelState.VerifiedConnected) "${state.rttMs} ms" else "— ms")
+        append(" · ")
+        append(if (state is TunnelState.VerifiedConnected) NetworkStateMapper.transportLabel(state.trace.httpVersion) else "—")
+        append(" · Free WARP ID ")
+        append(NetworkStateMapper.warpIdLabel(warpDeviceTag))
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize().background(colors.bgCanvas),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Network", style = MuseHubTextStyles.ScreenTitle, color = colors.textPrimary)
                 Spacer(Modifier.weight(1f))
-                Text("WARP, .conf & Proxy", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+                Text("WARP · MASQUE", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
             }
         }
+
         if (accounts.isNotEmpty()) {
             item {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     accounts.forEach { acc ->
                         val active = acc.id == selectedAccount?.id
-                        Box(Modifier.heightIn(min = 48.dp).clickable { selectedId = acc.id }, contentAlignment = Alignment.Center) {
-                            Box(Modifier.height(30.dp).clip(RoundedCornerShape(999.dp)).background(if (active) colors.ctaContainer else colors.bgSurface).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                                Text(acc.displayName, style = MuseHubTextStyles.Control, color = if (active) colors.ctaOnContainer else colors.textSecondary)
+                        Box(
+                            Modifier.heightIn(min = 48.dp).clickable { selectedId = acc.id },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier.height(32.dp).clip(RoundedCornerShape(999.dp))
+                                    .background(if (active) colors.ctaContainer else colors.bgSurface)
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    acc.displayName,
+                                    style = MuseHubTextStyles.Control,
+                                    color = if (active) colors.ctaOnContainer else colors.textSecondary,
+                                    maxLines = 1,
+                                )
                             }
                         }
                     }
                 }
             }
         }
+
         item {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface).border(1.dp, colors.statusOk, RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Cloudflare WARP (automatic)", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
-                Text("Registers a free WARP key, sweeps endpoints, verifies exit via cdn-cgi/trace, and aligns your spoof preset.", style = MuseHubTextStyles.Meta, color = colors.textSecondary)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionButton("Auto-connect WARP", colors.ctaContainer, colors.ctaOnContainer, Modifier.weight(1.4f)) {
-                        val acc = selectedAccount ?: return@ActionButton
-                        val consent = viewModel.prepareVpnConsent()
-                        if (consent != null) { pendingAutoWarp = true; vpnConsent.launch(consent) }
-                        else viewModel.connectAutoWarp(acc)
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface)
+                    .border(1.dp, heroBorder, RoundedCornerShape(18.dp)).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(statusColor).semantics { contentDescription = NetworkStateMapper.heroStatus(state) })
+                    Column(Modifier.weight(1f)) {
+                        Text(NetworkStateMapper.heroStatus(state), style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+                        Text(selectedAccount?.displayName ?: "No account selected", style = MuseHubTextStyles.Meta, color = colors.textTertiary, maxLines = 1)
                     }
-                    ActionButton("Reset ID", colors.bgWell, colors.textPrimary, Modifier.weight(1f)) {
-                        selectedAccount?.let(viewModel::resetWarpId)
+                    Box(
+                        Modifier.clip(RoundedCornerShape(999.dp)).background(statusContainer).padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            when {
+                                isVerified -> "Verified"
+                                isBlocked -> "Blocked"
+                                isBusy -> "Connecting"
+                                else -> "Idle"
+                            },
+                            style = MuseHubTextStyles.Meta,
+                            color = statusColor,
+                        )
+                    }
+                }
+                Text(
+                    rttLine,
+                    style = MuseHubTextStyles.Control.copy(fontFeatureSettings = "tnum"),
+                    color = colors.textSecondary,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton(
+                        label = "Connect",
+                        bg = colors.ctaContainer,
+                        fg = colors.ctaOnContainer,
+                        enabled = selectedAccount != null && !isActive,
+                        modifier = Modifier.weight(1f),
+                        onClick = ::startConnect,
+                    )
+                    ActionButton(
+                        label = "Disconnect",
+                        bg = colors.bgWell,
+                        fg = colors.statusDanger,
+                        enabled = selectedAccount != null && isActive,
+                        modifier = Modifier.weight(1f),
+                        onClick = { selectedAccount?.let { viewModel.disconnect(it.id) } },
+                    )
+                }
+                if (state is TunnelState.FailedBlocked) {
+                    Text(state.reason, style = MuseHubTextStyles.Meta, color = colors.statusDanger)
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = ::startRetry),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Retry tunnel", style = MuseHubTextStyles.Control, color = colors.statusOk)
+                    }
+                }
+                pickedConfName?.let { name ->
+                    Text("Active .conf: $name", style = MuseHubTextStyles.MonoData, color = colors.textSecondary, maxLines = 1)
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    pills.forEach { pill ->
+                        ExitPillButton(
+                            pill = pill,
+                            onClick = {
+                                val country = pill.countryCode
+                                if (country != null) {
+                                    selectedAccount?.let { viewModel.selectRegion(it, country) }
+                                } else {
+                                    showRegionSheet = true
+                                }
+                            },
+                        )
+                    }
+                }
+                Text(
+                    "Exit verified via cdn-cgi/trace before page loads",
+                    style = MuseHubTextStyles.Meta,
+                    color = colors.textTertiary,
+                )
+            }
+        }
+
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionButton("Scan nodes", colors.bgWell, colors.textPrimary, true, Modifier.weight(1f)) { viewModel.scanLocalPorts() }
+                ActionButton("Reset WARP", colors.bgWell, colors.textPrimary, selectedAccount != null, Modifier.weight(1f)) {
+                    selectedAccount?.let(viewModel::resetWarpId)
+                }
+                ActionButton("Proxy / WG", colors.bgWell, colors.textPrimary, true, Modifier.weight(1f)) { showProxyPanel = !showProxyPanel }
+            }
+        }
+
+        if (showProxyPanel) {
+            item {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface)
+                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp)).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("WireGuard .conf file", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary, modifier = Modifier.weight(1f))
+                        pickedConfName?.let { Text(it, style = MuseHubTextStyles.MonoData, color = colors.statusOk, maxLines = 1) }
+                    }
+                    Text("Per-account .conf stays bound through logout/relogin.", style = MuseHubTextStyles.Meta, color = colors.textSecondary)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ActionButton("Import .conf file", colors.ctaContainer, colors.ctaOnContainer, selectedAccount != null, Modifier.weight(1.4f)) {
+                            if (selectedAccount != null) confPicker.launch(arrayOf("*/*"))
+                        }
+                        ActionButton("Disconnect", colors.bgWell, colors.statusDanger, selectedAccount != null && isActive, Modifier.weight(1f)) {
+                            selectedAccount?.let { viewModel.disconnect(it.id) }
+                        }
+                    }
+                    Text(
+                        if (showManualWg) "Hide manual paste" else "Paste text instead",
+                        style = MuseHubTextStyles.Meta,
+                        color = colors.textTertiary,
+                        modifier = Modifier.clickable { showManualWg = !showManualWg }.padding(vertical = 8.dp),
+                    )
+                    if (showManualWg) {
+                        OutlinedTextField(wgInput, { wgInput = it }, label = { Text("[Interface] ... [Peer] ...") }, maxLines = 4, modifier = Modifier.fillMaxWidth())
+                        ActionButton("Connect pasted config", colors.bgWell, colors.textPrimary, selectedAccount != null, Modifier.fillMaxWidth()) {
+                            val acc = selectedAccount ?: return@ActionButton
+                            val consent = viewModel.prepareVpnConsent()
+                            if (consent != null) {
+                                pendingAction = PendingAction.MANUAL
+                                vpnConsent.launch(consent)
+                            } else {
+                                viewModel.connectWireGuard(acc, wgInput, "pasted.conf")
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface)
+                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp)).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Proxy relay (SOCKS5 / HTTP / HTTPS)", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+                    OutlinedTextField(proxyInput, { proxyInput = it }, label = { Text("URL or host:port:user:pass") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ActionButton("Connect & verify", colors.ctaContainer, colors.ctaOnContainer, selectedAccount != null, Modifier.weight(1f)) {
+                            selectedAccount?.let { viewModel.connectProxy(it, proxyInput) }
+                        }
+                        ActionButton("Scan Clash", colors.bgWell, colors.textPrimary, true, Modifier.weight(1f)) { viewModel.scanLocalPorts() }
+                    }
+                    if (openPorts.isNotEmpty()) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            openPorts.forEach { port ->
+                                ActionButton("127.0.0.1:$port", colors.statusOkContainer, colors.statusOk, true, Modifier) {
+                                    proxyInput = "http://127.0.0.1:$port"
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+
         item {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("WireGuard .conf file", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary, modifier = Modifier.weight(1f))
-                    pickedConfName?.let { Text(it, style = MuseHubTextStyles.MonoData, color = colors.statusOk, maxLines = 1) }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionButton("Import .conf file", colors.ctaContainer, colors.ctaOnContainer, Modifier.weight(1.4f)) {
-                        if (selectedAccount != null) confPicker.launch(arrayOf("*/*"))
-                    }
-                    ActionButton("Disconnect", colors.bgWell, colors.statusDanger, Modifier.weight(1f)) {
-                        selectedAccount?.let { viewModel.disconnect(it.id) }
-                    }
-                }
-                Text(if (showManualWg) "Hide manual paste" else "Paste text instead", style = MuseHubTextStyles.Meta, color = colors.textTertiary, modifier = Modifier.clickable { showManualWg = !showManualWg }.padding(vertical = 4.dp))
-                if (showManualWg) {
-                    OutlinedTextField(wgInput, { wgInput = it }, label = { Text("[Interface] ... [Peer] ...") }, maxLines = 4, modifier = Modifier.fillMaxWidth())
-                    ActionButton("Connect pasted config", colors.bgWell, colors.textPrimary, Modifier.fillMaxWidth()) {
-                        val acc = selectedAccount ?: return@ActionButton
-                        val consent = viewModel.prepareVpnConsent()
-                        if (consent != null) { pendingManualWg = true; vpnConsent.launch(consent) }
-                        else viewModel.connectWireGuard(acc, wgInput, "pasted.conf")
-                    }
-                }
-            }
-        }
-        item {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Proxy relay (SOCKS5 / HTTP / HTTPS)", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
-                OutlinedTextField(proxyInput, { proxyInput = it }, label = { Text("URL or host:port:user:pass") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionButton("Connect & verify", colors.ctaContainer, colors.ctaOnContainer, Modifier.weight(1f)) { selectedAccount?.let { viewModel.connectProxy(it, proxyInput) } }
-                    ActionButton("Scan Clash", colors.bgWell, colors.textPrimary, Modifier.weight(1f)) { viewModel.scanLocalPorts() }
-                }
-                if (openPorts.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        openPorts.forEach { port -> ActionButton("127.0.0.1:$port", colors.statusOkContainer, colors.statusOk, Modifier) { proxyInput = "http://127.0.0.1:$port" } }
-                    }
-                }
-            }
-        }
-        item {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface)
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp)),
+            ) {
                 SwitchRow("Fail-closed kill switch", "Block egress until cdn-cgi/trace verifies exit", killSwitch, viewModel::setKillSwitch)
                 HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
-                SwitchRow("Accept any Muse-supported country", "OFF by default (strict target country check)", allowAny, viewModel::setAllowAnySupported)
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Transport fallback", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+                        Text(NetworkStateMapper.TRANSPORT_FALLBACK_LADDER, style = MuseHubTextStyles.Control, color = colors.textSecondary)
+                    }
+                }
+                HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("WARP+ license key", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
+                    Text(
+                        warpPlusMasked?.let { "Saved: $it" } ?: "Not set — stored encrypted, never logged",
+                        style = MuseHubTextStyles.Meta,
+                        color = colors.textTertiary,
+                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = warpPlusInput,
+                            onValueChange = { warpPlusInput = it },
+                            label = { Text("XXXXXXXX-XXXXXXXX-XXXXXXXX") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.weight(1f),
+                        )
+                        ActionButton(
+                            "Save",
+                            colors.ctaContainer,
+                            colors.ctaOnContainer,
+                            selectedAccount != null && warpPlusInput.isNotBlank(),
+                            Modifier,
+                        ) {
+                            selectedAccount?.let { viewModel.saveWarpPlusLicense(it, warpPlusInput) }
+                            warpPlusInput = ""
+                        }
+                    }
+                }
+                HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+                SwitchRow(
+                    "Bootstrap handshake",
+                    "Temporary bootstrap for country exit selection",
+                    bootstrapHandshake,
+                    viewModel::setBootstrapHandshake,
+                )
+                HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+                SwitchRow(
+                    "Accept any Muse-supported country",
+                    "OFF by default (strict target country check)",
+                    allowAny,
+                    viewModel::setAllowAnySupported,
+                )
             }
         }
+
         item { Text("Routes by account", style = MuseHubTextStyles.SectionHeader, color = colors.textPrimary) }
         item {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.bgSurface)
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp)),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Account", style = MuseHubTextStyles.Meta, color = colors.textTertiary, modifier = Modifier.weight(1.4f))
+                    Text("Exit & RTT", style = MuseHubTextStyles.Meta, color = colors.textTertiary, modifier = Modifier.weight(1f))
+                    Text("Status", style = MuseHubTextStyles.Meta, color = colors.textTertiary, modifier = Modifier.weight(0.9f), textAlign = TextAlign.End)
+                }
+                HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
                 if (accounts.isEmpty()) {
                     Text("Add an account in Hub to configure routes.", style = MuseHubTextStyles.Body, color = colors.textSecondary, modifier = Modifier.padding(16.dp))
                 } else {
                     accounts.forEachIndexed { idx, acc ->
                         if (idx > 0) HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
                         val st = states[acc.id] ?: TunnelState.Idle
-                        val (label, col) = when (st) {
-                            is TunnelState.VerifiedConnected -> "${st.trace.countryCode} · ${st.rttMs} ms" to colors.statusOk
-                            is TunnelState.FailedBlocked -> "Blocked (${st.detectedRegion ?: "err"})" to colors.statusDanger
-                            TunnelState.Connecting -> "Connecting" to colors.statusReview
-                            TunnelState.Verifying -> "Verifying" to colors.statusReview
-                            TunnelState.Idle -> "Idle" to colors.textTertiary
+                        val statusColorForRow = when (st) {
+                            is TunnelState.VerifiedConnected -> colors.statusOk
+                            is TunnelState.FailedBlocked -> colors.statusDanger
+                            TunnelState.Connecting, TunnelState.Verifying -> colors.statusReview
+                            TunnelState.Idle -> colors.textTertiary
                         }
-                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(acc.displayName, style = MuseHubTextStyles.RowTitle, color = colors.textPrimary, modifier = Modifier.weight(1f))
-                            Text(label, style = MuseHubTextStyles.Control, color = col)
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1.4f)) {
+                                Text(acc.displayName, style = MuseHubTextStyles.RowTitle, color = colors.textPrimary, maxLines = 1)
+                                if (acc.isolationMode == IsolationMode.DEDICATED_SLOT) {
+                                    Text(":slot${acc.assignedSlotIndex ?: 1}", style = MuseHubTextStyles.MonoData, color = colors.textTertiary, maxLines = 1)
+                                } else {
+                                    Text("Shared pool", style = MuseHubTextStyles.Meta, color = colors.textTertiary, maxLines = 1)
+                                }
+                            }
+                            Text(
+                                NetworkStateMapper.exitRtt(st),
+                                style = MuseHubTextStyles.Control.copy(fontFeatureSettings = "tnum"),
+                                color = colors.textSecondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                NetworkStateMapper.routeStatus(st),
+                                style = MuseHubTextStyles.Control,
+                                color = statusColorForRow,
+                                modifier = Modifier.weight(0.9f),
+                                textAlign = TextAlign.End,
+                            )
                         }
                     }
                 }
             }
         }
     }
+
+    if (showRegionSheet && selectedAccount != null) {
+        ModalBottomSheet(onDismissRequest = { showRegionSheet = false }, containerColor = colors.bgSurface) {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("Supported exits", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary)
+                Text("${allCountries.size} Muse-supported countries · editable registry", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+                allCountries.forEach { region ->
+                    val selected = region.countryCode.equals(selectedCountry, ignoreCase = true)
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                            showRegionSheet = false
+                            viewModel.selectRegion(selectedAccount, region.countryCode)
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("${region.countryName} · ${region.cityName}", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary, modifier = Modifier.weight(1f), maxLines = 1)
+                        Text(
+                            NetworkStateMapper.displayLabel(region.countryCode),
+                            style = MuseHubTextStyles.MonoData,
+                            color = if (selected) colors.statusOk else colors.textSecondary,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
 }
 
 @Composable
-private fun ActionButton(label: String, bg: Color, fg: Color, modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.heightIn(min = 48.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxWidth().height(38.dp).clip(RoundedCornerShape(10.dp)).background(bg).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            Text(label, style = MuseHubTextStyles.Control, color = fg, maxLines = 1)
+private fun ExitPillButton(pill: ExitPill, onClick: () -> Unit) {
+    val colors = MuseHubTheme.colors
+    Box(
+        Modifier.heightIn(min = 48.dp).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.height(32.dp).clip(RoundedCornerShape(999.dp))
+                .background(if (pill.isSelected) colors.ctaContainer else colors.bgWell)
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                pill.label,
+                style = MuseHubTextStyles.Control,
+                color = if (pill.isSelected) colors.ctaOnContainer else colors.textSecondary,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActionButton(
+    label: String,
+    bg: Color,
+    fg: Color,
+    enabled: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = MuseHubTheme.colors
+    val effectiveBg = if (enabled) bg else colors.bgWell
+    val effectiveFg = if (enabled) fg else colors.textTertiary
+    Box(
+        modifier.heightIn(min = 48.dp).clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(10.dp)).background(effectiveBg).padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(label, style = MuseHubTextStyles.Control, color = effectiveFg, maxLines = 2, textAlign = TextAlign.Center)
         }
     }
 }
@@ -218,7 +577,10 @@ private fun ActionButton(label: String, bg: Color, fg: Color, modifier: Modifier
 @Composable
 private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     val colors = MuseHubTheme.colors
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
             Text(subtitle, style = MuseHubTextStyles.Meta, color = colors.textTertiary)

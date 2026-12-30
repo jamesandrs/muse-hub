@@ -21,6 +21,7 @@ import com.bidunnn.musehub.core.networkvpn.ProxyUriParser
 import com.bidunnn.musehub.core.networkvpn.ResolvedTunnelConfig
 import com.bidunnn.musehub.core.networkvpn.TunnelManager
 import com.bidunnn.musehub.core.networkvpn.TunnelState
+import com.bidunnn.musehub.core.networkvpn.WarpIdentityManager
 import com.bidunnn.musehub.core.security.SecretVault
 import com.bidunnn.musehub.core.ui.feedback.ToastManager
 import com.bidunnn.musehub.core.ui.feedback.ToastSeverity
@@ -44,6 +45,7 @@ class NetworkViewModel @Inject constructor(
     private val secretVault: SecretVault,
     private val tunnelManager: TunnelManager,
     private val bindingStore: ProfileNetworkBindingStore,
+    private val warpIdentityManager: WarpIdentityManager,
     private val toastManager: ToastManager,
 ) : ViewModel() {
     private val registry = SupportedRegionRegistry.loadBundled()
@@ -68,6 +70,19 @@ class NetworkViewModel @Inject constructor(
     private val _killSwitch = MutableStateFlow(true)
     val killSwitch: StateFlow<Boolean> = _killSwitch.asStateFlow()
 
+    private val _warpPlusMasked = MutableStateFlow<String?>(null)
+    val warpPlusMasked: StateFlow<String?> = _warpPlusMasked.asStateFlow()
+
+    private val _warpDeviceTag = MutableStateFlow<String?>(null)
+    val warpDeviceTag: StateFlow<String?> = _warpDeviceTag.asStateFlow()
+
+    private val _bootstrapHandshake = MutableStateFlow(true)
+    val bootstrapHandshake: StateFlow<Boolean> = _bootstrapHandshake.asStateFlow()
+
+    fun setBootstrapHandshake(enabled: Boolean) {
+        _bootstrapHandshake.value = enabled
+    }
+
     fun setAllowAnySupported(v: Boolean) {
         _allowAnySupported.value = v
         viewModelScope.launch { configs.value.forEach { tunnelDao.upsert(it.copy(allowAnySupportedRegion = v)) } }
@@ -84,6 +99,60 @@ class NetworkViewModel @Inject constructor(
         viewModelScope.launch {
             val binding = (bindingStore.loadActiveConf(account.id) as? AppResult.Success)?.value
             _pickedConfName.value = binding?.fileName
+            _warpPlusMasked.value = (bindingStore.maskedWarpPlusLicense(account.id) as? AppResult.Success)?.value
+            _warpDeviceTag.value = warpIdentityManager.loadIdentity(account.id)?.deviceTag
+                ?: warpIdentityManager.loadRegistration(account.id)?.deviceId
+        }
+    }
+
+    fun connectSelected(account: AccountEntity) {
+        viewModelScope.launch {
+            val binding = (bindingStore.loadActiveConf(account.id) as? AppResult.Success)?.value
+            if (binding != null) {
+                connectWireGuard(account, binding.confText, binding.fileName)
+            } else {
+                connectAutoWarp(account)
+            }
+        }
+    }
+
+    fun selectRegion(account: AccountEntity, countryCode: String) {
+        val preset = registry.findByCountryCode(countryCode).firstOrNull() ?: return
+        viewModelScope.launch {
+            accountDao.upsert(account.copy(regionPresetId = preset.id))
+            configs.value.filter { it.accountId == account.id }.forEach { cfg ->
+                tunnelDao.upsert(cfg.copy(targetRegionCode = preset.countryCode))
+            }
+            toastManager.show("Exit region set to ${preset.countryCode} (${preset.cityName})", ToastSeverity.INFO)
+        }
+    }
+
+    fun saveWarpPlusLicense(account: AccountEntity, rawLicense: String) {
+        viewModelScope.launch {
+            when (val saved = bindingStore.saveWarpPlusLicense(account.id, rawLicense)) {
+                is AppResult.Success -> {
+                    _warpPlusMasked.value = (bindingStore.maskedWarpPlusLicense(account.id) as? AppResult.Success)?.value
+                    toastManager.show("WARP+ license saved (masked)", ToastSeverity.SUCCESS)
+                }
+                is AppResult.Failure -> toastManager.show(saved.error.message, ToastSeverity.ERROR)
+            }
+        }
+    }
+
+    fun retryTunnel(account: AccountEntity) {
+        viewModelScope.launch {
+            val targetCountry = registry.findById(account.regionPresetId)?.countryCode ?: "SG"
+            when (val result = tunnelManager.retryTunnel(account.id, targetCountry, _allowAnySupported.value)) {
+                is AppResult.Success -> when (val state = result.value) {
+                    is TunnelState.VerifiedConnected -> toastManager.show(
+                        "Tunnel verified: ${state.trace.countryCode} (${state.trace.colo}) · ${state.rttMs} ms",
+                        ToastSeverity.SUCCESS,
+                    )
+                    is TunnelState.FailedBlocked -> toastManager.show(state.reason, ToastSeverity.ERROR)
+                    else -> Unit
+                }
+                is AppResult.Failure -> toastManager.show(result.error.message, ToastSeverity.ERROR)
+            }
         }
     }
 
@@ -128,7 +197,7 @@ class NetworkViewModel @Inject constructor(
         viewModelScope.launch {
             toastManager.show("Registering/connecting Cloudflare WARP & checking endpoints...", ToastSeverity.INFO)
             val targetCountry = registry.findById(account.regionPresetId)?.countryCode ?: "SG"
-            val res = tunnelManager.autoConnectWarp(account.id, targetCountry, requireExactRegion = false)
+            val res = tunnelManager.autoConnectWarp(account.id, targetCountry, requireExactRegion = _bootstrapHandshake.value)
             when (res) {
                 is AppResult.Success -> when (val st = res.value) {
                     is TunnelState.VerifiedConnected -> {
@@ -152,8 +221,9 @@ class NetworkViewModel @Inject constructor(
     fun resetWarpId(account: AccountEntity) {
         viewModelScope.launch {
             tunnelManager.resetWarpIdentity(account.id)
+            _warpDeviceTag.value = null
             toastManager.show(
-                "WARP identity reset for ${account.displayName} — tap Auto-connect WARP for a fresh key",
+                "WARP identity reset for ${account.displayName} — tap Connect for a fresh key",
                 ToastSeverity.INFO,
             )
         }

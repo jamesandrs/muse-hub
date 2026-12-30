@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -35,6 +36,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bidunnn.musehub.core.networkvpn.TunnelState
 import com.bidunnn.musehub.core.ui.components.MuseGridIcon
 import com.bidunnn.musehub.core.ui.components.MuseInboxIcon
 import com.bidunnn.musehub.core.ui.components.MuseMoreIcon
@@ -79,11 +83,18 @@ fun MuseHubAppShell(
     onHidePreviewsChange: (Boolean) -> Unit,
     onBiometricLockChange: (Boolean) -> Unit,
     onRunIsolationSelfTest: () -> Unit,
+    viewModel: AppShellViewModel = hiltViewModel(),
 ) {
     val backStack = remember { mutableStateListOf<AppRoute>(AppRoute.Tab(TopTab.HUB)) }
+    val tunnelStates by viewModel.tunnelStates.collectAsStateWithLifecycle()
     val current = backStack.last()
     val activeTab = (current as? AppRoute.Tab)?.tab
     val colors = MuseHubTheme.colors
+    val networkShieldTint: Color? = when {
+        tunnelStates.values.any { it is TunnelState.FailedBlocked } -> colors.statusDanger
+        tunnelStates.values.any { it is TunnelState.VerifiedConnected } -> colors.statusOk
+        else -> null
+    }
 
     LaunchedEffect(deepLinkAccountId) {
         if (!deepLinkAccountId.isNullOrBlank()) {
@@ -145,7 +156,7 @@ fun MuseHubAppShell(
         if (useRail) {
             Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {
                 Column(Modifier.width(80.dp).fillMaxHeight().background(colors.bgSurface).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TopTab.entries.forEach { tab -> NavItem(tab, activeTab == tab, if (tab == TopTab.QUEUE) pendingCount else 0) { selectTab(tab) } }
+                    TopTab.entries.forEach { tab -> NavItem(tab, activeTab == tab, if (tab == TopTab.QUEUE) pendingCount else 0, if (tab == TopTab.NETWORK) networkShieldTint else null) { selectTab(tab) } }
                 }
                 VerticalDivider(color = colors.borderSubtle, thickness = 1.dp)
                 Box(Modifier.weight(1f).fillMaxHeight()) { body() }
@@ -157,7 +168,7 @@ fun MuseHubAppShell(
                     Column(Modifier.fillMaxWidth().background(colors.bgSurface).windowInsetsPadding(WindowInsets.navigationBars)) {
                         HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
                         Row(Modifier.fillMaxWidth().height(68.dp), verticalAlignment = Alignment.CenterVertically) {
-                            TopTab.entries.forEach { tab -> Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { NavItem(tab, activeTab == tab, if (tab == TopTab.QUEUE) pendingCount else 0) { selectTab(tab) } } }
+                            TopTab.entries.forEach { tab -> Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { NavItem(tab, activeTab == tab, if (tab == TopTab.QUEUE) pendingCount else 0, if (tab == TopTab.NETWORK) networkShieldTint else null) { selectTab(tab) } } }
                         }
                     }
                 }
@@ -167,9 +178,13 @@ fun MuseHubAppShell(
 }
 
 @Composable
-private fun NavItem(tab: TopTab, selected: Boolean, badgeCount: Int, onClick: () -> Unit) {
+private fun NavItem(tab: TopTab, selected: Boolean, badgeCount: Int, networkTint: Color?, onClick: () -> Unit) {
     val colors = MuseHubTheme.colors
-    val iconTint: Color = if (selected) colors.textPrimary else colors.textTertiary
+    val iconTint: Color = when {
+        tab == TopTab.NETWORK && networkTint != null -> networkTint
+        selected -> colors.textPrimary
+        else -> colors.textTertiary
+    }
     Column(modifier = Modifier.clickable(onClick = onClick).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Box(contentAlignment = Alignment.TopEnd) {
             Box(Modifier.width(48.dp).height(28.dp).clip(RoundedCornerShape(14.dp)).background(if (selected) colors.navIndicator else Color.Transparent), contentAlignment = Alignment.Center) {
