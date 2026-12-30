@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,6 +32,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +48,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -179,7 +183,8 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
     }
 
     LazyColumn(
-        Modifier.fillMaxSize().background(colors.bgCanvas),
+        Modifier.fillMaxSize().background(colors.bgCanvas)
+            .statusBarsPadding().imePadding().padding(top = 8.dp),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -342,7 +347,14 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
                         modifier = Modifier.clickable { showManualWg = !showManualWg }.padding(vertical = 8.dp),
                     )
                     if (showManualWg) {
-                        OutlinedTextField(wgInput, { wgInput = it }, label = { Text("[Interface] ... [Peer] ...") }, maxLines = 4, modifier = Modifier.fillMaxWidth())
+                        MuseOutlinedField(
+                            value = wgInput,
+                            onValueChange = { wgInput = it },
+                            label = "[Interface] ... [Peer] ...",
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = false,
+                            maxLines = 4,
+                        )
                         ActionButton("Connect pasted config", colors.bgWell, colors.textPrimary, selectedAccount != null, Modifier.fillMaxWidth()) {
                             val acc = selectedAccount ?: return@ActionButton
                             val consent = viewModel.prepareVpnConsent()
@@ -363,7 +375,12 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text("Proxy relay (SOCKS5 / HTTP / HTTPS)", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
-                    OutlinedTextField(proxyInput, { proxyInput = it }, label = { Text("URL or host:port:user:pass") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    MuseOutlinedField(
+                        value = proxyInput,
+                        onValueChange = { proxyInput = it },
+                        label = "URL or host:port:user:pass",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ActionButton("Connect & verify", colors.ctaContainer, colors.ctaOnContainer, selectedAccount != null, Modifier.weight(1f)) {
                             selectedAccount?.let { viewModel.connectProxy(it, proxyInput) }
@@ -373,7 +390,7 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
                     if (openPorts.isNotEmpty()) {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             openPorts.forEach { port ->
-                                ActionButton("127.0.0.1:$port", colors.statusOkContainer, colors.statusOk, true, Modifier) {
+                                ActionButton("127.0.0.1:$port", colors.statusOkContainer, colors.statusOk, true, Modifier, expand = false) {
                                     proxyInput = "http://127.0.0.1:$port"
                                 }
                             }
@@ -402,28 +419,25 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
                     Text(
                         warpPlusMasked?.let { "Saved: $it" } ?: "Not set — stored encrypted, never logged",
                         style = MuseHubTextStyles.Meta,
-                        color = colors.textTertiary,
+                        color = colors.textSecondary,
                     )
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = warpPlusInput,
-                            onValueChange = { warpPlusInput = it },
-                            label = { Text("Key") },
-                            placeholder = { Text("XXXXXXXX-XXXXXXXX-XXXXXXXX") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.weight(1f),
-                        )
-                        ActionButton(
-                            "Save",
-                            colors.ctaContainer,
-                            colors.ctaOnContainer,
-                            selectedAccount != null && warpPlusInput.isNotBlank(),
-                            Modifier,
-                        ) {
-                            selectedAccount?.let { viewModel.saveWarpPlusLicense(it, warpPlusInput) { warpPlusInput = "" } }
-                        }
+                    MuseOutlinedField(
+                        value = warpPlusInput,
+                        onValueChange = { warpPlusInput = it },
+                        label = "Key",
+                        placeholder = "XXXXXXXX-XXXXXXXX-XXXXXXXX",
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                    ActionButton(
+                        "Save",
+                        colors.ctaContainer,
+                        colors.ctaOnContainer,
+                        selectedAccount != null && warpPlusInput.isNotBlank(),
+                        Modifier.fillMaxWidth(),
+                    ) {
+                        selectedAccount?.let { viewModel.saveWarpPlusLicense(it, warpPlusInput) { warpPlusInput = "" } }
                     }
                 }
                 HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
@@ -554,12 +568,55 @@ private fun ExitPillButton(pill: ExitPill, onClick: () -> Unit) {
 }
 
 @Composable
+private fun MuseOutlinedField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier,
+    placeholder: String? = null,
+    singleLine: Boolean = true,
+    maxLines: Int = if (singleLine) 1 else 4,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+) {
+    val colors = MuseHubTheme.colors
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        placeholder = placeholder?.let { { Text(it) } },
+        singleLine = singleLine,
+        maxLines = maxLines,
+        keyboardOptions = keyboardOptions,
+        visualTransformation = visualTransformation,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = colors.textPrimary,
+            unfocusedTextColor = colors.textPrimary,
+            disabledTextColor = colors.textTertiary,
+            focusedContainerColor = colors.bgWell,
+            unfocusedContainerColor = colors.bgWell,
+            disabledContainerColor = colors.bgWell,
+            cursorColor = colors.textPrimary,
+            focusedBorderColor = colors.borderStrong,
+            unfocusedBorderColor = colors.borderSubtle,
+            disabledBorderColor = colors.borderSubtle,
+            focusedLabelColor = colors.textSecondary,
+            unfocusedLabelColor = colors.textTertiary,
+            focusedPlaceholderColor = colors.textTertiary,
+            unfocusedPlaceholderColor = colors.textTertiary,
+        ),
+        modifier = modifier,
+    )
+}
+
+@Composable
 private fun ActionButton(
     label: String,
     bg: Color,
     fg: Color,
     enabled: Boolean,
     modifier: Modifier,
+    expand: Boolean = true,
     onClick: () -> Unit,
 ) {
     val colors = MuseHubTheme.colors
@@ -570,7 +627,13 @@ private fun ActionButton(
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(10.dp)).background(effectiveBg).padding(horizontal = 8.dp),
+            Modifier
+                .then(if (expand) Modifier.fillMaxWidth() else Modifier)
+                .height(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(effectiveBg)
+                .then(if (enabled) Modifier else Modifier.border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp)))
+                .padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(label, style = MuseHubTextStyles.Control, color = effectiveFg, maxLines = 2, textAlign = TextAlign.Center)
