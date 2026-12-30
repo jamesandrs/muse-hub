@@ -130,8 +130,8 @@ private fun ToastCard(
         modifier = Modifier
             .windowInsetsPadding(WindowInsets.statusBars)
             .padding(horizontal = 16.dp, vertical = 8.dp)
-            .fillMaxWidth()
             .widthIn(max = 560.dp)
+            .fillMaxWidth()
             .heightIn(min = 56.dp)
             .clip(shape)
             .background(container)

@@ -105,8 +105,8 @@ fun FirstStartupPermissionsFlow(onComplete: () -> Unit) {
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 420.dp)
+                .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(colors.bgSurface)
                 .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))
