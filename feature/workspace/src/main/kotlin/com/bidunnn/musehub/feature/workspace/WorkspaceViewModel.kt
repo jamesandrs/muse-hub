@@ -9,13 +9,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bidunnn.musehub.core.automation.ApprovalCoordinator
 import com.bidunnn.musehub.core.common.AppResult
+import com.bidunnn.musehub.core.common.SupportedRegionRegistry
 import com.bidunnn.musehub.core.database.AccountDao
 import com.bidunnn.musehub.core.database.AccountEntity
+import com.bidunnn.musehub.core.database.AuthState
 import com.bidunnn.musehub.core.database.AutoApproveLevel
 import com.bidunnn.musehub.core.database.DownloadRecordEntity
 import com.bidunnn.musehub.core.database.DownloadStatsDao
 import com.bidunnn.musehub.core.database.SkillPromptEntity
 import com.bidunnn.musehub.core.database.VaultDao
+import com.bidunnn.musehub.core.networkvpn.ProfileNetworkBindingStore
 import com.bidunnn.musehub.core.networkvpn.TunnelManager
 import com.bidunnn.musehub.core.networkvpn.TunnelState
 import com.bidunnn.musehub.core.ui.feedback.ToastManager
@@ -47,9 +50,11 @@ class WorkspaceViewModel @Inject constructor(
     vaultDao: VaultDao,
     private val webViewPool: WebViewPool,
     private val tunnelManager: TunnelManager,
+    private val bindingStore: ProfileNetworkBindingStore,
     private val approvalCoordinator: ApprovalCoordinator,
     private val toastManager: ToastManager,
 ) : ViewModel() {
+    private val regionRegistry = SupportedRegionRegistry.loadBundled()
     val accounts: StateFlow<List<AccountEntity>> = accountDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -75,8 +80,7 @@ class WorkspaceViewModel @Inject constructor(
 
     init {
         webViewPool.shouldBlockEgress = { id ->
-            val st = tunnelManager.stateFor(id)
-            st is TunnelState.FailedBlocked || st is TunnelState.Connecting || st is TunnelState.Verifying
+            tunnelManager.stateFor(id).blocksWebViewEgress
         }
         webViewPool.onUrlChanged = { id, url ->
             viewModelScope.launch {
@@ -85,7 +89,18 @@ class WorkspaceViewModel @Inject constructor(
             }
         }
         webViewPool.onAuthState = { id, state ->
-            viewModelScope.launch { accountDao.updateAuthState(id, state) }
+            viewModelScope.launch {
+                accountDao.updateAuthState(id, state)
+                when (state) {
+                    AuthState.LOGGED_OUT -> bindingStore.onSessionCleared(id)
+                    AuthState.LOGGED_IN -> {
+                        val account = accountDao.getById(id) ?: return@launch
+                        val targetCountry = regionRegistry.findById(account.regionPresetId)?.countryCode ?: "SG"
+                        tunnelManager.restoreActiveConf(id, targetCountry, allowAnySupported = false)
+                    }
+                    AuthState.UNKNOWN -> Unit
+                }
+            }
         }
         webViewPool.onAvatar = { id, dataUrl ->
             viewModelScope.launch { accountDao.updateAvatar(id, dataUrl) }
@@ -129,6 +144,23 @@ class WorkspaceViewModel @Inject constructor(
         }
     }
     fun dismissExternalPrompt() { _externalPrompt.value = null }
+
+    fun retryTunnel(account: AccountEntity) {
+        viewModelScope.launch {
+            val target = regionRegistry.findById(account.regionPresetId)?.countryCode ?: "SG"
+            when (val result = tunnelManager.retryTunnel(account.id, target, allowAnySupported = false)) {
+                is AppResult.Success -> when (val state = result.value) {
+                    is TunnelState.VerifiedConnected -> toastManager.show(
+                        "Tunnel verified: ${state.trace.countryCode} (${state.trace.colo}) · ${state.rttMs} ms",
+                        ToastSeverity.SUCCESS,
+                    )
+                    is TunnelState.FailedBlocked -> toastManager.show(state.reason, ToastSeverity.ERROR)
+                    else -> Unit
+                }
+                is AppResult.Failure -> toastManager.show(result.error.message, ToastSeverity.ERROR)
+            }
+        }
+    }
 
     fun importSessionJson(account: AccountEntity, rawJson: String) {
         when (val parsed = SessionCookieImportParser.parse(rawJson)) {

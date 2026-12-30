@@ -175,10 +175,10 @@ Vertical order from top to bottom:
 
 ### 6.5 Network (Built-In WARP & Per-Account VPN)
 - Header: `Network` + transport subtitle (`WARP · MASQUE`).
-- **Hero Status Card:** Live status dot (`Verified · SG (SIN)`), master toggle switch, `12 ms · HTTP/3 · Free WARP ID #A4`, **Muse-supported exit selector pills** (`SG`, `US`, `JP`, `UK`, `DE`, `+45`), and honest verification note (`Exit verified via cdn-cgi/trace before page loads`).
-- **3-Up Quick Actions:** `Scan nodes` · `Reset WARP` · `Proxy / WG`.
-- **Tunnel Settings Card:** `Fail-closed kill switch` toggle · `Transport fallback` (`WG → AWG → H3 → H2`) · `WARP+ license key` (masked) · `Bootstrap handshake` (for country exit selection).
-- **`Routes by account` Table:** Account · Exit & RTT · Status (`Verified` / `Blocked` / `Reconnecting`).
+- **Hero Status Card:** Live status dot + explicit state text (`Verified · SG (SIN)`, `Disconnected`, `Connecting...`, `Blocked / Error`), **clearly separated `Connect` and `Disconnect` buttons** (replacing the static combined toggle), `tnum` RTT/protocol/ID line (`12 ms · HTTP/3 · Free WARP ID #A4`), **Muse-supported exit selector pills** (`SG`, `US`, `JP`, `UK`, `DE`, `+45`), and honest verification note (`Exit verified via cdn-cgi/trace before page loads`). Blocked state adds an inline `Retry tunnel` action.
+- **3-Up Quick Actions:** `Scan nodes` · `Reset WARP` · `Proxy / WG` (expands the `.conf` import + proxy relay panel).
+- **Tunnel Settings Card:** `Fail-closed kill switch` toggle (`MuseSwitch`) · `Transport fallback` (`WG → AWG → H3 → H2`) · `WARP+ license key` (masked, never logged) · `Bootstrap handshake` (for country exit selection).
+- **`Routes by account` Table:** Account · Exit & RTT · Status (`Verified` / `Blocked` / `Reconnecting` / `Disconnected`). Bottom-nav Network shield reflects live tunnel state (`status.ok` when verified, `status.danger` when dropped/blocked).
 
 ### 6.6 Spoof & Identity (Per-Profile)
 - Header: `← Spoof & identity` + account/bundle subtitle.

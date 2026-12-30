@@ -208,6 +208,7 @@ fun WorkspaceRoute(
         when {
             tunnelState is TunnelState.FailedBlocked -> FailClosedShield(
                 state = tunnelState,
+                onRetryTunnel = { account?.let(viewModel::retryTunnel) },
                 onOpenNetwork = onOpenNetwork,
                 onSleepProfile = { viewModel.sleep(accountId); onBackHome() },
             )

@@ -28,6 +28,9 @@ object FailClosedGuard {
     ): TunnelState {
         val target = targetRegionCode.trim().uppercase()
         val detected = trace.countryCode.trim().uppercase()
+        if (!target.matches(Regex("[A-Z]{2}")) || !registry.isSupportedCountry(target)) {
+            return TunnelState.FailedBlocked(target, detected, "Target region $target is not Muse-supported")
+        }
         val exactMatch = detected == target
         val supportedAnyMatch = allowAnySupported && registry.isSupportedCountry(detected)
         return if (exactMatch || supportedAnyMatch) {

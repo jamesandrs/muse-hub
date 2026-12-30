@@ -3,7 +3,6 @@ package com.bidunnn.musehub.core.security
 import com.bidunnn.musehub.core.common.AppError
 import com.bidunnn.musehub.core.common.AppResult
 import java.security.GeneralSecurityException
-import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -15,12 +14,13 @@ object AesGcmVaultCodec {
     private const val MIN_TAG_BYTES = 16
     private val MAGIC = byteArrayOf(0x4D, 0x48, 0x56, 0x31) // MHV1
     private val AAD = "musehub-secret-vault-v1".toByteArray(Charsets.UTF_8)
-    private val secureRandom = SecureRandom()
 
     fun encrypt(key: SecretKey, plaintext: ByteArray, customAad: ByteArray = AAD): ByteArray {
-        val iv = ByteArray(IV_LENGTH_BYTES).also(secureRandom::nextBytes)
+        // AndroidKeyStore keys require randomized encryption; let Cipher/Keystore generate the IV.
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_LENGTH_BITS, iv))
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
+        require(iv.size == IV_LENGTH_BYTES) { "Unexpected AES-GCM IV length" }
         cipher.updateAAD(customAad)
         val ciphertext = cipher.doFinal(plaintext)
         return ByteArray(MAGIC.size + iv.size + ciphertext.size).also { out ->
