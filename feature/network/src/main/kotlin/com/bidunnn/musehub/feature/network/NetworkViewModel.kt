@@ -14,7 +14,9 @@ import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.database.TunnelConfigEntity
 import com.bidunnn.musehub.core.database.TunnelDao
 import com.bidunnn.musehub.core.database.TunnelKind
+import com.bidunnn.musehub.core.networkvpn.AccountSecretKeys
 import com.bidunnn.musehub.core.networkvpn.ClashPortScanner
+import com.bidunnn.musehub.core.networkvpn.ProfileNetworkBindingStore
 import com.bidunnn.musehub.core.networkvpn.ProxyUriParser
 import com.bidunnn.musehub.core.networkvpn.ResolvedTunnelConfig
 import com.bidunnn.musehub.core.networkvpn.TunnelManager
@@ -41,6 +43,7 @@ class NetworkViewModel @Inject constructor(
     private val tunnelDao: TunnelDao,
     private val secretVault: SecretVault,
     private val tunnelManager: TunnelManager,
+    private val bindingStore: ProfileNetworkBindingStore,
     private val toastManager: ToastManager,
 ) : ViewModel() {
     private val registry = SupportedRegionRegistry.loadBundled()
@@ -77,6 +80,13 @@ class NetworkViewModel @Inject constructor(
 
     fun prepareVpnConsent(): Intent? = tunnelManager.prepareVpnConsent()
 
+    fun restorePickedConf(account: AccountEntity) {
+        viewModelScope.launch {
+            val binding = (bindingStore.loadActiveConf(account.id) as? AppResult.Success)?.value
+            _pickedConfName.value = binding?.fileName
+        }
+    }
+
     fun scanLocalPorts() {
         viewModelScope.launch {
             val found = ClashPortScanner.findOpenLocalPorts()
@@ -110,7 +120,7 @@ class NetworkViewModel @Inject constructor(
                 return@launch
             }
             _pickedConfName.value = name
-            connectWireGuard(account, confText)
+            connectWireGuard(account, confText, name)
         }
     }
 
@@ -155,7 +165,7 @@ class NetworkViewModel @Inject constructor(
                 is AppResult.Success -> p.value
                 is AppResult.Failure -> { toastManager.show(p.error.message, ToastSeverity.ERROR); return@launch }
             }
-            val secretRef = "proxy_${account.id}"
+            val secretRef = AccountSecretKeys.proxyCredentialRef(account.id)
             if (!parsed.password.isNullOrEmpty() || !parsed.username.isNullOrEmpty()) {
                 secretVault.put(secretRef, "${parsed.username.orEmpty()}:${parsed.password.orEmpty()}")
             }
@@ -171,11 +181,13 @@ class NetworkViewModel @Inject constructor(
         }
     }
 
-    fun connectWireGuard(account: AccountEntity, confText: String) {
+    fun connectWireGuard(account: AccountEntity, confText: String, fileName: String = _pickedConfName.value ?: "wireguard.conf") {
         if (confText.isBlank()) { toastManager.show("Pick a WireGuard .conf file first", ToastSeverity.WARNING); return }
         viewModelScope.launch {
-            val secretRef = "wg_${account.id}"
-            secretVault.put(secretRef, confText)
+            val secretRef = AccountSecretKeys.confBindingRef(account.id)
+            val saved = bindingStore.saveConf(account.id, fileName, confText)
+            if (saved is AppResult.Failure) { toastManager.show(saved.error.message, ToastSeverity.ERROR); return@launch }
+            _pickedConfName.value = fileName.trim().ifEmpty { "wireguard.conf" }
             val targetCountry = registry.findById(account.regionPresetId)?.countryCode ?: "SG"
             val cfgId = "tun_${account.id}"
             tunnelDao.upsert(TunnelConfigEntity(cfgId, account.id, TunnelKind.WIREGUARD, targetCountry, _allowAnySupported.value, _killSwitch.value, secretRef = secretRef))

@@ -26,6 +26,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +61,10 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
     var pendingConfUri by remember { mutableStateOf<Uri?>(null) }
     var pendingManualWg by remember { mutableStateOf(false) }
     val selectedAccount = accounts.firstOrNull { it.id == selectedId } ?: accounts.firstOrNull()
+
+    LaunchedEffect(selectedAccount?.id) {
+        selectedAccount?.let(viewModel::restorePickedConf)
+    }
 
     val vpnConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val acc = selectedAccount
@@ -147,7 +152,7 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
                         val acc = selectedAccount ?: return@ActionButton
                         val consent = viewModel.prepareVpnConsent()
                         if (consent != null) { pendingManualWg = true; vpnConsent.launch(consent) }
-                        else viewModel.connectWireGuard(acc, wgInput)
+                        else viewModel.connectWireGuard(acc, wgInput, "pasted.conf")
                     }
                 }
             }

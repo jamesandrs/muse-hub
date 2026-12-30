@@ -4,7 +4,6 @@ import com.bidunnn.musehub.core.common.AppError
 import com.bidunnn.musehub.core.common.AppResult
 import com.bidunnn.musehub.core.common.SupportedRegionRegistry
 import com.bidunnn.musehub.core.database.TunnelKind
-import com.bidunnn.musehub.core.security.SecretVault
 import java.net.Proxy
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -12,16 +11,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 @Singleton
 class TunnelManager @Inject constructor(
     private val wireGuardEngine: WireGuardEngine,
-    private val secretVault: SecretVault,
+    private val warpIdentityManager: WarpIdentityManager,
+    private val bindingStore: ProfileNetworkBindingStore,
 ) {
     private val registry = SupportedRegionRegistry.loadBundled()
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val relays = linkedMapOf<String, LocalProxyRelay>()
     private val endpoints = linkedMapOf<String, LocalProxyEndpoint>()
     private val _states = MutableStateFlow<Map<String, TunnelState>>(emptyMap())
@@ -103,17 +100,28 @@ class TunnelManager @Inject constructor(
     }
 
     suspend fun resetWarpIdentity(accountId: String) {
-        secretVault.remove("warp_reg_$accountId")
+        warpIdentityManager.resetIdentity(accountId)
+    }
+
+    suspend fun restoreActiveConf(
+        accountId: String,
+        targetRegionCode: String,
+        allowAnySupported: Boolean,
+    ): AppResult<TunnelState?> {
+        val binding = when (val loaded = bindingStore.loadActiveConf(accountId)) {
+            is AppResult.Failure -> return loaded
+            is AppResult.Success -> loaded.value ?: return AppResult.Success(null)
+        }
+        return when (val started = startWireGuardAndVerify(accountId, binding.confText, targetRegionCode, allowAnySupported)) {
+            is AppResult.Success -> AppResult.Success(started.value)
+            is AppResult.Failure -> started
+        }
     }
 
     private suspend fun loadOrRegisterWarp(accountId: String): WarpRegistration? {
-        val ref = "warp_reg_$accountId"
-        val cached = (secretVault.get(ref) as? AppResult.Success)?.value
-        if (!cached.isNullOrBlank()) {
-            runCatching { json.decodeFromString<WarpRegistration>(cached) }.getOrNull()?.let { return it }
-        }
+        warpIdentityManager.loadRegistration(accountId)?.let { return it }
         return when (val fresh = WarpAutoRegistrar.registerFreeAccount()) {
-            is AppResult.Success -> fresh.value.also { secretVault.put(ref, json.encodeToString(it)) }
+            is AppResult.Success -> fresh.value.also { warpIdentityManager.saveRegistration(accountId, it) }
             is AppResult.Failure -> null
         }
     }
