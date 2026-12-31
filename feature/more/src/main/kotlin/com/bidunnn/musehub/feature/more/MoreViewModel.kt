@@ -15,12 +15,17 @@ import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.database.DailyStatsEntity
 import com.bidunnn.musehub.core.database.DownloadRecordEntity
 import com.bidunnn.musehub.core.database.DownloadStatsDao
+import com.bidunnn.musehub.core.database.QuotaAttributionItemEntity
+import com.bidunnn.musehub.core.database.QuotaRepository
+import com.bidunnn.musehub.core.database.QuotaSnapshotEntity
 import com.bidunnn.musehub.core.ui.feedback.ToastManager
 import com.bidunnn.musehub.core.ui.feedback.ToastSeverity
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Clock
 import java.time.LocalDate
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -32,13 +37,18 @@ import kotlinx.coroutines.launch
 class MoreViewModel @Inject constructor(
     accountDao: AccountDao,
     downloadStatsDao: DownloadStatsDao,
+    private val quotaRepository: QuotaRepository,
+    val clock: Clock,
     private val backupService: BackupService,
     private val toastManager: ToastManager,
 ) : ViewModel() {
-    private val fromDay = LocalDate.now().toEpochDay() - 6L
+    private val fromDay = LocalDate.now(clock).toEpochDay() - 6L
 
     val accounts: StateFlow<List<AccountEntity>> = accountDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val quotaSnapshotsByAccount: StateFlow<Map<String, QuotaSnapshotEntity>> = quotaRepository.observeLatestByAccount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     val downloads: StateFlow<List<DownloadRecordEntity>> = downloadStatsDao.observeDownloads()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -48,6 +58,9 @@ class MoreViewModel @Inject constructor(
 
     private val _backupProgress = MutableStateFlow<BackupProgress?>(null)
     val backupProgress: StateFlow<BackupProgress?> = _backupProgress.asStateFlow()
+
+    fun observeAttributionItems(snapshotId: String): Flow<List<QuotaAttributionItemEntity>> =
+        quotaRepository.observeAttributionItems(snapshotId)
 
     fun exportBackup(uri: Uri, passphrase: String, scope: BackupScope, accountId: String?, includeCookies: Boolean) {
         runBackup(

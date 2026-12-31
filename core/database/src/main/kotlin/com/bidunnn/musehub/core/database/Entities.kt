@@ -1,8 +1,12 @@
 package com.bidunnn.musehub.core.database
 
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.bidunnn.musehub.core.common.quota.QuotaAttributionTier
+import com.bidunnn.musehub.core.common.quota.QuotaBucketKind
+import com.bidunnn.musehub.core.common.quota.QuotaSourceStatus
 
 @Entity(
     tableName = "accounts",
@@ -151,4 +155,51 @@ data class DailyStatsEntity(
     val tasksRun: Int = 0,
     val autoApproved: Int = 0,
     val hardBlocked: Int = 0,
+)
+
+@Entity(
+    tableName = "quota_snapshots",
+    indices = [
+        Index(value = ["accountId", "capturedAtMs"]),
+    ],
+)
+data class QuotaSnapshotEntity(
+    @PrimaryKey val id: String,
+    val accountId: String,
+    val weeklyFreePercent: Int? = null,
+    val bonusRemainingValue: Double? = null,
+    val bonusUnitLabel: String? = null,
+    val bonusRawText: String? = null,
+    val resetAtUtcMs: Long? = null,
+    val sourceStatus: QuotaSourceStatus,
+    val attributionTier: QuotaAttributionTier,
+    val estimatedDeltaPercent: Int? = null,
+    val capturedAtMs: Long,
+)
+
+@Entity(
+    tableName = "quota_attribution_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = QuotaSnapshotEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["snapshotId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["snapshotId"]),
+    ],
+)
+data class QuotaAttributionItemEntity(
+    @PrimaryKey val id: String,
+    val snapshotId: String,
+    val bucketKind: QuotaBucketKind,
+    val label: String,
+    val remainingValue: Double? = null,
+    val limitValue: Double? = null,
+    val unitLabel: String? = null,
+    val percentRemaining: Int? = null,
+    val isEstimated: Boolean = false,
+    val sortOrder: Int = 0,
 )

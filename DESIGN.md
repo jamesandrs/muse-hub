@@ -223,7 +223,7 @@ Vertical order from top to bottom:
 
 ## 7. Reusable Components
 
-- **`QuotaRingAvatar(size, bitmap/initials, quotaPercent, ringColor, isSleeping)`:** `2.2dp` circular arc track (`border.subtle`) filled clockwise from `-90°`; `status.ok` (`>= 20%`), `status.review` (`< 20%`), `border.strong` (sleeping). Always includes contentDescription: `"<Name>, <percent>% weekly quota remaining"`.
+- **`QuotaRingAvatar(size, bitmap/initials, quotaPercent, ringColor, isSleeping, isAwaitingResetSync)`:** `2.2dp` circular arc track (`border.subtle`) filled clockwise from `-90°`; `status.ok` (`>= 20%`), `status.review` (`1–19%`), `status.danger` (`0%` exceeded — full crisp `2.2dp` outline ring paired with icon/text elsewhere), `border.strong` (sleeping or `null`/`—` unavailable). Always includes TalkBack `contentDescription`: `"<Name>, <percent>% weekly quota remaining"` (appending `", reset sync pending"` when overdue) or `"<Name>, weekly quota unavailable"` when `null`.
 - **`StatusDot(state)`:** Colorblind-safe pairing — color **always** paired with explicit text label or distinct icon (`lock` = payment blocked, `pin` = keep-alive, `triangle` = error/fail-closed, hollow ring = sleeping).
 - **`InlineApprovalRow(category, host, isHardBlocked)`:** Enforces Hard Safety Guard structurally — when `isHardBlocked == true`, the composable API **does not accept an `onAllow` lambda**.
 - **`SlimSearchBar`:** `36dp` height, `18dp` radius, single-line placeholder, clear button when non-empty.

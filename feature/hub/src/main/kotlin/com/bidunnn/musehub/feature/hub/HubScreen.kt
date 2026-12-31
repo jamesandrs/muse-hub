@@ -46,18 +46,27 @@ import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.database.AuthState
 import com.bidunnn.musehub.core.database.IsolationMode
 import com.bidunnn.musehub.core.automation.PendingApproval
+import com.bidunnn.musehub.core.common.quota.QuotaHealth
+import com.bidunnn.musehub.core.common.quota.QuotaRolloverEvaluator
 import com.bidunnn.musehub.core.ui.components.ApprovalRowAction
 import com.bidunnn.musehub.core.ui.components.InlineApprovalRow
+import com.bidunnn.musehub.core.ui.components.MuseAlertTriangleIcon
+import com.bidunnn.musehub.core.ui.components.MuseChevronRightIcon
 import com.bidunnn.musehub.core.ui.components.MusePinIcon
 import com.bidunnn.musehub.core.ui.components.MusePlusIcon
-import com.bidunnn.musehub.core.ui.components.MuseChevronRightIcon
 import com.bidunnn.musehub.core.ui.components.MuseSplitIcon
 import com.bidunnn.musehub.core.ui.components.MuseSwapIcon
+import com.bidunnn.musehub.core.ui.components.QuotaAttributionSheet
+import com.bidunnn.musehub.core.ui.components.QuotaExceededBanner
 import com.bidunnn.musehub.core.ui.components.QuotaRingAvatar
 import com.bidunnn.musehub.core.ui.components.RouteStatusPill
 import com.bidunnn.musehub.core.ui.components.SlimSearchBar
+import com.bidunnn.musehub.core.ui.components.rememberQuotaClockMs
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 
 private val AvatarPalette = listOf(
     Color(0xFF3E5C52), Color(0xFF2E547A), Color(0xFF6B5344),
@@ -71,12 +80,25 @@ fun HubRoute(
     onOpenSplit: () -> Unit,
     onOpenNetwork: () -> Unit,
     onOpenBroadcast: () -> Unit = {},
+    onHandoffClick: (sourceId: String, targetId: String) -> Unit = { _, _ -> onOpenBroadcast() },
     viewModel: HubViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = MuseHubTheme.colors
     var menuAccount by remember { mutableStateOf<AccountEntity?>(null) }
     var confirmDelete by remember { mutableStateOf<AccountEntity?>(null) }
+    var attributionAccountId by remember { mutableStateOf<String?>(null) }
+
+    val resetTimestamps = remember(state.allAccounts, state.quotaSnapshotsByAccount) {
+        state.allAccounts.map { acc ->
+            state.quotaSnapshotsByAccount[acc.id]?.resetAtUtcMs ?: acc.quotaResetAtUtcMs
+        }
+    }
+    val tickNowMs = rememberQuotaClockMs(resetTimestamps, viewModel.clock)
+    val tickClock = remember(tickNowMs) { Clock.fixed(Instant.ofEpochMilli(tickNowMs), ZoneOffset.UTC) }
+    val quotaSummary = remember(state.allAccounts, state.quotaSnapshotsByAccount, tickClock) {
+        HubQuotaMapper.buildSummary(state.allAccounts, state.quotaSnapshotsByAccount, emptyMap(), tickClock)
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(colors.bgCanvas),
@@ -157,7 +179,15 @@ fun HubRoute(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                QuotaRingAvatar(acc.displayName, acc.quotaWeeklyPercent, false, AvatarPalette[Math.floorMod(acc.sortOrder, AvatarPalette.size)], size = 28.dp, avatarUri = acc.avatarUri)
+                                QuotaRingAvatar(
+                                    acc.displayName,
+                                    acc.quotaWeeklyPercent,
+                                    false,
+                                    AvatarPalette[Math.floorMod(acc.sortOrder, AvatarPalette.size)],
+                                    size = 28.dp,
+                                    avatarUri = acc.avatarUri,
+                                    isAwaitingResetSync = acc.id in quotaSummary.awaitingResetAccountIds,
+                                )
                                 Text(acc.displayName, style = MuseHubTextStyles.Control, color = colors.textPrimary, maxLines = 1, modifier = Modifier.weight(1f))
                             }
                             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(colors.bgWell).padding(horizontal = 8.dp, vertical = 6.dp)) {
@@ -171,6 +201,14 @@ fun HubRoute(
                         }
                     }
                 }
+            }
+        }
+        quotaSummary.exceeded.forEach { banner ->
+            item(key = "exceeded_${banner.accountId}") {
+                QuotaExceededBanner(
+                    banner = banner,
+                    onClick = { attributionAccountId = banner.accountId },
+                )
             }
         }
         if (!state.accountsLoaded) {
@@ -238,10 +276,12 @@ fun HubRoute(
                         AccountRow(
                             account = acc,
                             pending = pendingItem,
+                            isAwaitingResetSync = acc.id in quotaSummary.awaitingResetAccountIds,
                             tint = AvatarPalette[Math.floorMod(acc.sortOrder, AvatarPalette.size)],
                             onOpen = { onOpenAccount(acc.id) },
                             onLongPress = { menuAccount = acc },
                             onToggleSleep = { viewModel.toggleSleep(acc) },
+                            onOpenQuota = { attributionAccountId = acc.id },
                             onAllow = { pendingItem?.let { viewModel.allowPending(it.request.approvalId) } },
                             onAlways = { pendingItem?.let { viewModel.alwaysPending(it.request.approvalId) } },
                             onDeny = { pendingItem?.let { viewModel.denyPending(it.request.approvalId) } },
@@ -250,20 +290,52 @@ fun HubRoute(
                 }
             }
         }
-        val lowAcc = state.allAccounts.firstOrNull { !it.isSleeping && (it.quotaWeeklyPercent ?: 100) < 20 }
-        val targetAcc = if (lowAcc != null) state.allAccounts.filter { it.id != lowAcc.id && !it.isSleeping && (it.quotaWeeklyPercent ?: 0) >= 50 }.maxByOrNull { it.quotaWeeklyPercent ?: 0 } else null
-        if (lowAcc != null && targetAcc != null) {
+        quotaSummary.handoff?.let { handoff ->
             item {
+                val isExceeded = handoff.sourcePercent == 0
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp)).clickable(onClick = onOpenBroadcast).padding(horizontal = 14.dp, vertical = 10.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.bgSurface)
+                        .border(1.dp, if (isExceeded) colors.statusDanger else colors.borderSubtle, RoundedCornerShape(12.dp))
+                        .clickable { onHandoffClick(handoff.sourceId, handoff.targetId) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    MuseSwapIcon(tint = colors.statusReview, size = 15.dp)
-                    Text("${lowAcc.displayName} ${lowAcc.quotaWeeklyPercent}% -> Move chat to ${targetAcc.displayName} (${targetAcc.quotaWeeklyPercent}%)", style = MuseHubTextStyles.Meta, color = colors.textSecondary, modifier = Modifier.weight(1f), maxLines = 1)
+                    if (isExceeded) {
+                        MuseAlertTriangleIcon(tint = colors.statusDanger, size = 15.dp)
+                    } else {
+                        MuseSwapIcon(tint = colors.statusReview, size = 15.dp)
+                    }
+                    Text(
+                        "${handoff.sourceName} ${handoff.sourcePercent}% -> Move chat to ${handoff.targetName} (${handoff.targetPercent}%)",
+                        style = MuseHubTextStyles.Meta.copy(fontFeatureSettings = "tnum"),
+                        color = colors.textSecondary,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                    )
                     MuseChevronRightIcon(tint = colors.textTertiary, size = 14.dp)
                 }
             }
+        }
+    }
+
+    attributionAccountId?.let { id ->
+        val target = state.allAccounts.firstOrNull { it.id == id }
+        if (target != null) {
+            val snap = state.quotaSnapshotsByAccount[target.id]
+            val itemsFlow = remember(snap?.id) {
+                snap?.id?.let { viewModel.observeAttributionItems(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList())
+            }
+            val items by itemsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+            QuotaAttributionSheet(
+                ui = HubQuotaMapper.buildAttributionSheet(target, snap, items, tickClock),
+                onDismiss = { attributionAccountId = null },
+                onRefreshClick = { viewModel.refreshQuota(target) },
+            )
         }
     }
 
@@ -333,35 +405,63 @@ private fun FilterChipPill(label: String, selected: Boolean, onClick: () -> Unit
 private fun AccountRow(
     account: AccountEntity,
     pending: PendingApproval?,
+    isAwaitingResetSync: Boolean,
     tint: Color,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
     onToggleSleep: () -> Unit,
+    onOpenQuota: () -> Unit,
     onAllow: () -> Unit,
     onAlways: () -> Unit,
     onDeny: () -> Unit,
 ) {
     val colors = MuseHubTheme.colors
+    val pct = account.quotaWeeklyPercent?.coerceIn(0, 100)
+    val badgeColor = when {
+        account.isSleeping -> colors.textSecondary
+        pct == null -> colors.textTertiary
+        pct == 0 -> colors.statusDanger
+        isAwaitingResetSync -> colors.statusReview
+        pct < QuotaRolloverEvaluator.LOW_QUOTA_THRESHOLD -> colors.statusReview
+        else -> colors.statusOk
+    }
     Column(Modifier.fillMaxWidth().combinedClickable(onClick = onOpen, onLongClick = onLongPress)) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            QuotaRingAvatar(account.displayName, account.quotaWeeklyPercent, account.isSleeping, tint, size = 40.dp, avatarUri = account.avatarUri)
+            QuotaRingAvatar(
+                account.displayName,
+                account.quotaWeeklyPercent,
+                account.isSleeping,
+                tint,
+                size = 40.dp,
+                avatarUri = account.avatarUri,
+                isAwaitingResetSync = isAwaitingResetSync,
+            )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(account.displayName, style = MuseHubTextStyles.RowTitle, color = if (account.isSleeping) colors.textTertiary else colors.textPrimary, maxLines = 1)
                     if (account.isPinnedKeepAlive) MusePinIcon(tint = colors.textTertiary)
+                    if (!account.isSleeping && pct == 0) MuseAlertTriangleIcon(tint = colors.statusDanger, size = 13.dp)
                 }
                 val modeTag = if (account.isolationMode == IsolationMode.DEDICATED_SLOT) "Slot ${account.assignedSlotIndex ?: 1}" else "Shared"
                 val watchTag = if (account.isWatched && !account.isSleeping) " · Watch" else ""
                 val authTag = when (account.lastAuthState) { AuthState.LOGGED_IN -> "Signed in"; AuthState.LOGGED_OUT -> "Sign in"; AuthState.UNKNOWN -> "Checking" }
-                Text("${account.regionPresetId.uppercase()} · $modeTag · ${if (account.isSleeping) "Sleeping" else authTag}$watchTag", style = MuseHubTextStyles.Meta, color = colors.textTertiary, maxLines = 1)
+                val syncTag = if (!account.isSleeping && isAwaitingResetSync) " · Sync due" else ""
+                Text("${account.regionPresetId.uppercase()} · $modeTag · ${if (account.isSleeping) "Sleeping" else authTag}$watchTag$syncTag", style = MuseHubTextStyles.Meta, color = colors.textTertiary, maxLines = 1)
             }
-            Box(Modifier.heightIn(min = 48.dp).clickable(onClick = onToggleSleep), contentAlignment = Alignment.Center) {
-                Box(Modifier.height(30.dp).clip(RoundedCornerShape(8.dp)).background(colors.bgWell).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                    Text(if (account.isSleeping) "Wake" else (account.quotaWeeklyPercent?.let { "$it%" } ?: "—"), style = MuseHubTextStyles.Control, color = colors.textSecondary)
+            Box(
+                Modifier.heightIn(min = 48.dp).clickable(onClick = if (account.isSleeping) onToggleSleep else onOpenQuota),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.height(30.dp).clip(RoundedCornerShape(8.dp)).background(if (!account.isSleeping && pct == 0) colors.statusDangerContainer else colors.bgWell).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (account.isSleeping) "Wake" else (pct?.let { "$it%" } ?: "—"),
+                        style = MuseHubTextStyles.Control.copy(fontFeatureSettings = "tnum"),
+                        color = badgeColor,
+                    )
                 }
             }
         }

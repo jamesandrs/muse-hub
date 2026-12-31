@@ -117,6 +117,8 @@ fun MuseHubAppShell(
                     onOpenSplit = { backStack.add(AppRoute.Workspace("split")) },
                     onOpenNetwork = { selectTab(TopTab.NETWORK) },
                     onOpenBroadcast = { backStack.add(AppRoute.Broadcast) },
+                    // BroadcastRoute in :feature:vault currently accepts only onBack; source/target pre-selection is unlinked.
+                    onHandoffClick = { _, _ -> backStack.add(AppRoute.Broadcast) },
                 )
                 TopTab.QUEUE -> QueueRoute(onOpenAccount = { id -> backStack.add(AppRoute.Workspace(id)) })
                 TopTab.NETWORK -> NetworkRoute()
