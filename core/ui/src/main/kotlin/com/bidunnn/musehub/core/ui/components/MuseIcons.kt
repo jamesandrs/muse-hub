@@ -158,3 +158,20 @@ fun MuseChevronDownIcon(tint: Color, modifier: Modifier = Modifier, size: Dp = 1
         drawPath(path, tint, style = Stroke(s * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
+
+@Composable
+fun MuseAlertTriangleIcon(tint: Color, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+    Canvas(modifier.size(size)) {
+        val s = this.size.minDimension
+        val sw = s * 0.10f
+        val path = Path().apply {
+            moveTo(s * 0.50f, s * 0.14f)
+            lineTo(s * 0.88f, s * 0.82f)
+            lineTo(s * 0.12f, s * 0.82f)
+            close()
+        }
+        drawPath(path, tint, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawLine(tint, Offset(s * 0.50f, s * 0.38f), Offset(s * 0.50f, s * 0.58f), sw, StrokeCap.Round)
+        drawCircle(tint, radius = sw * 0.6f, center = Offset(s * 0.50f, s * 0.70f))
+    }
+}

@@ -40,7 +40,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.bidunnn.musehub.core.automation.ApprovalCoordinator
 import com.bidunnn.musehub.core.automation.PendingApprovalStore
+import com.bidunnn.musehub.core.common.quota.QuotaUsageExtractor
 import com.bidunnn.musehub.core.database.AccountDao
+import com.bidunnn.musehub.core.database.QuotaRepository
 import com.bidunnn.musehub.core.security.PrivacyWindowHelper
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
@@ -61,6 +63,8 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var approvalCoordinator: ApprovalCoordinator
     @Inject lateinit var pendingApprovalStore: PendingApprovalStore
     @Inject lateinit var accountDao: AccountDao
+    @Inject lateinit var quotaRepository: QuotaRepository
+    @Inject lateinit var quotaExtractor: QuotaUsageExtractor
     @Inject lateinit var notifications: MuseHubNotifications
 
     private var deletionsDrained by mutableStateOf(false)
@@ -75,6 +79,7 @@ class MainActivity : ComponentActivity() {
         deepLinkAccountId = intent?.getStringExtra(MuseHubNotifications.EXTRA_OPEN_ACCOUNT_ID)
         notifications.ensureChannels()
         wireAutomationBridge()
+        wireQuotaBridge()
 
         val capabilities = WebViewCapabilities.probe(this)
         lifecycleScope.launch {
@@ -203,6 +208,17 @@ class MainActivity : ComponentActivity() {
         approvalCoordinator.onExpandBannerInWebView = { id, label -> webViewPool.expandApprovalBanner(id, label) }
         approvalCoordinator.onRescanInWebView = { id -> webViewPool.rescanApprovals(id) }
         approvalCoordinator.onNotifyPending = { item -> notifications.showPendingApproval(item, hidePreviews = hidePreviewsFlag) }
+    }
+
+    private fun wireQuotaBridge() {
+        webViewPool.onQuotaRawPayload = { accountId, payload ->
+            val reading = quotaExtractor.extract(payload)
+            if (reading != null) {
+                lifecycleScope.launch {
+                    quotaRepository.recordReading(accountId, reading)
+                }
+            }
+        }
     }
 
     private fun runSelfTest() {

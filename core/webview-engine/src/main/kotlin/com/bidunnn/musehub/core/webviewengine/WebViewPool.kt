@@ -35,6 +35,7 @@ import com.bidunnn.musehub.core.automation.ApprovalRequest
 import com.bidunnn.musehub.core.automation.ButtonOption
 import com.bidunnn.musehub.core.common.AppResult
 import com.bidunnn.musehub.core.common.SupportedRegionRegistry
+import com.bidunnn.musehub.core.common.quota.QuotaRawPayload
 import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.database.AuthState
 import com.bidunnn.musehub.core.database.DownloadRecordEntity
@@ -42,6 +43,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.time.Clock
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +61,7 @@ import org.json.JSONTokener
 class WebViewPool @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val downloadWriter: SafDownloadWriter,
+    private val clock: Clock,
 ) {
     private data class Entry(
         val accountId: String,
@@ -101,6 +104,8 @@ class WebViewPool @Inject constructor(
     var shouldBlockEgress: ((accountId: String) -> Boolean)? = null
     var onApprovalCard: ((ApprovalRequest) -> Unit)? = null
     var onApprovalBanner: ((accountId: String, label: String) -> Unit)? = null
+    var quotaProbeSelectors: QuotaProbeSelectors = QuotaProbeSelectors()
+    var onQuotaRawPayload: ((accountId: String, payload: QuotaRawPayload) -> Unit)? = null
 
     @UiThread
     fun acquire(
@@ -245,6 +250,24 @@ class WebViewPool @Inject constructor(
     @UiThread
     fun rescanApprovals(accountId: String) {
         mainHandler.post { entries[accountId]?.let { ApprovalBridge.rescan(it.webView) } }
+    }
+
+    @UiThread
+    fun refreshQuota(accountId: String, isSleeping: Boolean = false): QuotaRefreshResult {
+        val entry = entries[accountId]
+        val currentUrl = entry?.webView?.url.orEmpty()
+        val check = QuotaProbeGuard.canProbe(
+            isWarm = entry != null,
+            isSleeping = isSleeping,
+            isVoiceCallActive = entry?.state?.isVoiceCallActive == true,
+            isStreamingReply = entry?.state?.isStreamingReply == true,
+            isDownloading = entry?.state?.isDownloading == true,
+            currentUrl = currentUrl,
+        )
+        if (check is QuotaRefreshResult.Requested && entry != null) {
+            evaluateQuotaScript(entry.webView, accountId, currentUrl)
+        }
+        return check
     }
 
     @UiThread
@@ -429,6 +452,21 @@ class WebViewPool @Inject constructor(
                 }
                 val auth = AuthSignal.evaluate(cookieAuth, signals)
                 emitAuthState(accountId, auth)
+                if (auth == AuthState.LOGGED_IN) {
+                    val entry = entries[accountId]
+                    val currentUrl = view.url.orEmpty()
+                    val guard = QuotaProbeGuard.canProbe(
+                        isWarm = entry?.webView === view,
+                        isSleeping = false,
+                        isVoiceCallActive = entry?.state?.isVoiceCallActive == true,
+                        isStreamingReply = entry?.state?.isStreamingReply == true,
+                        isDownloading = entry?.state?.isDownloading == true,
+                        currentUrl = currentUrl,
+                    )
+                    if (guard is QuotaRefreshResult.Requested) {
+                        evaluateQuotaScript(view, accountId, currentUrl)
+                    }
+                }
                 if (PageProbePolicy.shouldRetry(attempt, auth, avatarCaptured)) {
                     mainHandler.postDelayed({
                         if (entries[accountId]?.webView === view) {
@@ -437,6 +475,21 @@ class WebViewPool @Inject constructor(
                     }, PageProbePolicy.RETRY_DELAY_MS)
                 }
             }
+        }
+    }
+
+    private fun evaluateQuotaScript(view: WebView, accountId: String, currentUrl: String) {
+        val callback = onQuotaRawPayload ?: return
+        view.evaluateJavascript(QuotaUsageProbeScript.build(quotaProbeSelectors)) { raw ->
+            val obj = parseJsJsonObject(raw) ?: return@evaluateJavascript
+            callback.invoke(
+                accountId,
+                QuotaRawPayload(
+                    rawJson = obj.toString(),
+                    originUrl = currentUrl,
+                    capturedAtMs = clock.millis(),
+                ),
+            )
         }
     }
 

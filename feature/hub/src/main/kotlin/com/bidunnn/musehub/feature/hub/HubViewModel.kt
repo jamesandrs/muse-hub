@@ -15,14 +15,20 @@ import com.bidunnn.musehub.core.database.FolderDao
 import com.bidunnn.musehub.core.database.FolderEntity
 import com.bidunnn.musehub.core.database.IsolationMode
 import com.bidunnn.musehub.core.database.PendingDeletionStore
+import com.bidunnn.musehub.core.database.QuotaAttributionItemEntity
+import com.bidunnn.musehub.core.database.QuotaRepository
+import com.bidunnn.musehub.core.database.QuotaSnapshotEntity
 import com.bidunnn.musehub.core.networkvpn.TunnelManager
 import com.bidunnn.musehub.core.networkvpn.TunnelState
 import com.bidunnn.musehub.core.ui.feedback.ToastManager
 import com.bidunnn.musehub.core.ui.feedback.ToastSeverity
+import com.bidunnn.musehub.core.webviewengine.QuotaRefreshResult
 import com.bidunnn.musehub.core.webviewengine.WebViewPool
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.time.Clock
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +48,7 @@ data class HubUiState(
     val visibleAccounts: List<AccountEntity> = emptyList(),
     val warmAccounts: List<AccountEntity> = emptyList(),
     val pendingByAccount: Map<String, PendingApproval> = emptyMap(),
+    val quotaSnapshotsByAccount: Map<String, QuotaSnapshotEntity> = emptyMap(),
     val pendingTotal: Int = 0,
     val routePill: RoutePillUi = RoutePillUi("WARP · Auto", isVerified = false, isBlocked = false),
     val folders: List<FolderEntity> = emptyList(),
@@ -59,6 +66,7 @@ private data class HubLiveSignals(
     val warmIds: Set<String>,
     val pending: List<PendingApproval>,
     val tunnelStates: Map<String, TunnelState>,
+    val quotaSnapshots: Map<String, QuotaSnapshotEntity>,
 )
 
 @HiltViewModel
@@ -70,6 +78,8 @@ class HubViewModel @Inject constructor(
     pendingApprovalStore: PendingApprovalStore,
     private val approvalCoordinator: ApprovalCoordinator,
     tunnelManager: TunnelManager,
+    private val quotaRepository: QuotaRepository,
+    val clock: Clock,
     private val toastManager: ToastManager,
 ) : ViewModel() {
     private val registry = SupportedRegionRegistry.loadBundled()
@@ -77,7 +87,13 @@ class HubViewModel @Inject constructor(
     private val filter = MutableStateFlow<HubFilter>(HubFilter.All)
     private val showAdd = MutableStateFlow(false)
     private val controls = combine(query, filter, showAdd, ::HubControls)
-    private val signals = combine(webViewPool.warmAccountIds, pendingApprovalStore.items, tunnelManager.states, ::HubLiveSignals)
+    private val signals = combine(
+        webViewPool.warmAccountIds,
+        pendingApprovalStore.items,
+        tunnelManager.states,
+        quotaRepository.observeLatestByAccount(),
+        ::HubLiveSignals,
+    )
     private val accountsLoaded = accountDao.observeAll().map { true }.onStart { emit(false) }
 
     val uiState: StateFlow<HubUiState> = combine(
@@ -97,6 +113,7 @@ class HubViewModel @Inject constructor(
             visibleAccounts = HubFilters.apply(accounts, c.filter, c.query, pendingMap.keys),
             warmAccounts = accounts.filter { it.id in sig.warmIds },
             pendingByAccount = pendingMap,
+            quotaSnapshotsByAccount = sig.quotaSnapshots,
             pendingTotal = sig.pending.size,
             routePill = pill,
             folders = folders,
@@ -108,6 +125,16 @@ class HubViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = HubUiState(regionPresets = registry.allRegions()),
     )
+
+    fun observeAttributionItems(snapshotId: String): Flow<List<QuotaAttributionItemEntity>> =
+        quotaRepository.observeAttributionItems(snapshotId)
+
+    fun refreshQuota(account: AccountEntity) {
+        when (val result = webViewPool.refreshQuota(account.id, isSleeping = account.isSleeping)) {
+            QuotaRefreshResult.Requested -> toastManager.show("Checking ${account.displayName} quota (passive)", ToastSeverity.INFO)
+            is QuotaRefreshResult.Skipped -> toastManager.show(result.reason, ToastSeverity.WARNING)
+        }
+    }
 
     fun onQueryChange(value: String) { query.value = value }
     fun onFilterChange(value: HubFilter) { filter.value = value }
