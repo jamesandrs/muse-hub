@@ -16,8 +16,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -25,6 +25,51 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
+
+enum class QuotaRingTone {
+    OK,
+    REVIEW,
+    DANGER,
+    NEUTRAL,
+}
+
+data class QuotaRingResolved(
+    val clampedPercent: Int?,
+    val tone: QuotaRingTone,
+    val contentDescription: String,
+)
+
+object QuotaRingSemantics {
+    fun resolve(
+        displayName: String,
+        quotaPercent: Int?,
+        isSleeping: Boolean,
+        isAwaitingResetSync: Boolean = false,
+    ): QuotaRingResolved {
+        val clamped = quotaPercent?.coerceIn(0, 100)
+        val tone = when {
+            isSleeping || clamped == null -> QuotaRingTone.NEUTRAL
+            clamped == 0 -> QuotaRingTone.DANGER
+            clamped < 20 -> QuotaRingTone.REVIEW
+            else -> QuotaRingTone.OK
+        }
+        val baseDesc = if (clamped != null) {
+            "$displayName, $clamped% weekly quota remaining"
+        } else {
+            "$displayName, weekly quota unavailable"
+        }
+        val desc = if (isAwaitingResetSync && clamped != null) {
+            "$baseDesc, reset sync pending"
+        } else {
+            baseDesc
+        }
+        return QuotaRingResolved(
+            clampedPercent = clamped,
+            tone = tone,
+            contentDescription = desc,
+        )
+    }
+}
 
 @Composable
 fun QuotaRingAvatar(
@@ -35,26 +80,39 @@ fun QuotaRingAvatar(
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
     avatarUri: String? = null,
+    isAwaitingResetSync: Boolean = false,
 ) {
     val colors = MuseHubTheme.colors
     val photo = remember(avatarUri) { AvatarDataUrl.decodeOrNull(avatarUri) }
-    val clamped = quotaPercent?.coerceIn(0, 100)
-    val ringColor = when {
-        isSleeping || clamped == null -> colors.borderStrong
-        clamped < 20 -> colors.statusReview
-        else -> colors.statusOk
+    val resolved = QuotaRingSemantics.resolve(
+        displayName = displayName,
+        quotaPercent = quotaPercent,
+        isSleeping = isSleeping,
+        isAwaitingResetSync = isAwaitingResetSync,
+    )
+    val ringColor = when (resolved.tone) {
+        QuotaRingTone.OK -> colors.statusOk
+        QuotaRingTone.REVIEW -> colors.statusReview
+        QuotaRingTone.DANGER -> colors.statusDanger
+        QuotaRingTone.NEUTRAL -> colors.borderStrong
     }
-    val desc = if (clamped != null) "$displayName, $clamped percent weekly quota remaining" else displayName
+    val clamped = resolved.clampedPercent
     val initials = displayName.trim().split(Regex("""\s+""")).take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifEmpty { "M" }
     Box(
-        modifier = modifier.size(size).semantics { contentDescription = desc },
+        modifier = modifier.size(size).semantics { contentDescription = resolved.contentDescription },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.matchParentSize()) {
             val stroke = 2.2.dp.toPx()
             drawArc(colors.borderSubtle, 0f, 360f, false, style = Stroke(stroke))
-            if (clamped != null && clamped > 0) {
-                drawArc(ringColor, -90f, 360f * (clamped / 100f), false, style = Stroke(stroke, cap = StrokeCap.Round))
+            when {
+                resolved.tone == QuotaRingTone.DANGER -> {
+                    // Full danger outline makes 0% exceeded unmistakably distinct from null/sleeping.
+                    drawArc(ringColor, -90f, 360f, false, style = Stroke(stroke))
+                }
+                clamped != null && clamped > 0 -> {
+                    drawArc(ringColor, -90f, 360f * (clamped / 100f), false, style = Stroke(stroke, cap = StrokeCap.Round))
+                }
             }
         }
         Box(
