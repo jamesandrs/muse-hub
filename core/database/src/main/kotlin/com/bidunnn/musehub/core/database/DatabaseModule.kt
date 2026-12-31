@@ -40,6 +40,11 @@ object DatabaseModule {
 
     @Provides
     @Singleton
+    fun provideQuotaUsageExtractor(): com.bidunnn.musehub.core.common.quota.QuotaUsageExtractor =
+        com.bidunnn.musehub.core.common.quota.QuotaUsageParser
+
+    @Provides
+    @Singleton
     fun providePreferencesDataStore(@ApplicationContext context: Context): DataStore<Preferences> =
         PreferenceDataStoreFactory.create {
             context.preferencesDataStoreFile("musehub_prefs")
