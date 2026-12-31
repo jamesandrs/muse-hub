@@ -103,6 +103,13 @@ Before adapting **any** code (ideas/architecture are fine; copying code triggers
 - **Ambiguous / Verify First:** `bepass-org/oblivion` (GitHub tag MIT vs README CC BY-NC-SA 4.0).
 - **Security Exclusion:** `waw666waw666/MuseAutoApprove` — never adopt its silent credential capture/autofill behavior.
 
+### Reference-First Rule (DO NOT ACCESS LIVE `muse.ai`)
+- **NEVER** browse, open, curl, scrape, or fetch `https://muse.ai` (or authenticated Meta/GitHub user pages) to "verify DOM structure" or test changes.
+- Before writing or debugging any `muse.ai` integration (auto-approve, modal/dialog detection, Review banner, auth cookies, or WebView injection), read **`prompt.md` §2** and inspect the local permissive reference clones under `/tmp/muse-refs/` (if absent, ask the user before running network commands):
+  - **Auto-approve (MIT):** `homieyangg/muse-auto-approve` — `data-testid="hatch-inline-approval-card"`, in-page approval ID/metadata reader, combined-card redraw wait, Review banner & Approvals side-panel expansion, cooldowns (`5s` card / `10s` Review / `10m` untrusted), fallback ignoring unrelated dialogs
+  - **Auto-approve (MIT):** `MdNazmulHV/muse-ai-auto-allow` — `content.js` / `background.js`, `More allow options` expander, `Needs review` banner auto-opener, instant background execution, `25`/min circuit breaker, local Activity Log
+- If live `muse.ai` DOM behavior is genuinely missing from those references and the user's screenshots/recordings, **STOP and report the exact unknown** in the Plan proposal instead of attempting to open `muse.ai`.
+
 ---
 
 ## 6. UI Compliance Checklist
