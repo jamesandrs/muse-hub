@@ -15,8 +15,10 @@ import androidx.room.TypeConverters
         TaskBoardEntity::class,
         DownloadRecordEntity::class,
         DailyStatsEntity::class,
+        QuotaSnapshotEntity::class,
+        QuotaAttributionItemEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 @TypeConverters(DatabaseConverters::class)
@@ -28,4 +30,5 @@ abstract class MuseHubDatabase : RoomDatabase() {
     abstract fun vaultDao(): VaultDao
     abstract fun taskDao(): TaskDao
     abstract fun downloadStatsDao(): DownloadStatsDao
+    abstract fun quotaDao(): QuotaDao
 }

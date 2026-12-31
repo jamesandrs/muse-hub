@@ -11,6 +11,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.time.Clock
 import javax.inject.Singleton
 
 @Module
@@ -21,6 +22,7 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): MuseHubDatabase =
         Room.databaseBuilder(context, MuseHubDatabase::class.java, "musehub.db")
+            .addMigrations(MuseHubMigrations.MIGRATION_1_2)
             .build()
 
     @Provides fun provideAccountDao(db: MuseHubDatabase): AccountDao = db.accountDao()
@@ -30,6 +32,11 @@ object DatabaseModule {
     @Provides fun provideVaultDao(db: MuseHubDatabase): VaultDao = db.vaultDao()
     @Provides fun provideTaskDao(db: MuseHubDatabase): TaskDao = db.taskDao()
     @Provides fun provideDownloadStatsDao(db: MuseHubDatabase): DownloadStatsDao = db.downloadStatsDao()
+    @Provides fun provideQuotaDao(db: MuseHubDatabase): QuotaDao = db.quotaDao()
+
+    @Provides
+    @Singleton
+    fun provideUtcClock(): Clock = Clock.systemUTC()
 
     @Provides
     @Singleton
