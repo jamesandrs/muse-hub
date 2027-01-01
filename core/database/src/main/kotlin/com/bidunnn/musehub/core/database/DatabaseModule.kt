@@ -22,7 +22,7 @@ object DatabaseModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): MuseHubDatabase =
         Room.databaseBuilder(context, MuseHubDatabase::class.java, "musehub.db")
-            .addMigrations(MuseHubMigrations.MIGRATION_1_2)
+            .addMigrations(MuseHubMigrations.MIGRATION_1_2, MuseHubMigrations.MIGRATION_2_3)
             .build()
 
     @Provides fun provideAccountDao(db: MuseHubDatabase): AccountDao = db.accountDao()

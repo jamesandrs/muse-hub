@@ -135,8 +135,23 @@ interface ApprovalDao {
     @Query("SELECT * FROM audit_events ORDER BY timestampMs DESC LIMIT :limit")
     fun observeRecentAudit(limit: Int = 100): Flow<List<AuditEventEntity>>
 
-    @Query("UPDATE audit_events SET source = :undoneSource, canUndo = 0 WHERE id = :id")
-    suspend fun markAuditUndone(id: String, undoneSource: ApprovalSource = ApprovalSource.UNDONE)
+    @Query("UPDATE audit_events SET createdTrustRule = 0, outcomeStatus = 'trust_revoked' WHERE id = :id")
+    suspend fun markTrustRevoked(id: String)
+
+    @Query("UPDATE audit_events SET decision=:decision, source=:source, outcomeStatus=:outcomeStatus, errorDetail=:errorDetail, durationMs=:durationMs, timestampMs=:timestampMs, createdTrustRule=:createdTrustRule, trustRuleId=:trustRuleId, trustRuleScope=:trustRuleScope, buttonMatched=:buttonMatched WHERE approvalId=:approvalId")
+    suspend fun updateAuditOutcome(
+        approvalId: String,
+        decision: ApprovalDecision,
+        source: ApprovalSource,
+        outcomeStatus: String,
+        errorDetail: String?,
+        durationMs: Long?,
+        timestampMs: Long,
+        createdTrustRule: Boolean,
+        trustRuleId: String?,
+        trustRuleScope: String?,
+        buttonMatched: String?,
+    )
 }
 
 @Dao

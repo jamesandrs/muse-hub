@@ -1,5 +1,6 @@
 package com.bidunnn.musehub.core.database
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -98,14 +99,35 @@ data class ApprovalRuleEntity(
 data class AuditEventEntity(
     @PrimaryKey val id: String,
     val accountId: String,
+    @ColumnInfo(defaultValue = "''") val accountDisplayName: String = "",
+    @ColumnInfo(defaultValue = "'shared'") val slotLabel: String = "shared",
     val approvalId: String,
+    @ColumnInfo(defaultValue = "''") val toolAction: String = "",
     val category: ApprovalCategory,
-    val host: String,
-    val summary: String,
+    val targetHost: String = "",
+    val repository: String? = null,
+    val branchRef: String? = null,
+    val targetPath: String? = null,
+    val summary: String = "",
     val source: ApprovalSource,
     val decision: ApprovalDecision,
+    @ColumnInfo(defaultValue = "''") val policyLevel: String = "",
+    @ColumnInfo(defaultValue = "0") val createdTrustRule: Boolean = false,
+    val trustRuleId: String? = null,
+    val trustRuleScope: String? = null,
+    val buttonMatched: String? = null,
+    @ColumnInfo(defaultValue = "'data-testid'") val matchStrategy: String = "data-testid",
+    @ColumnInfo(defaultValue = "'fresh_mutation'") val triggerSource: String = "fresh_mutation",
+    @ColumnInfo(defaultValue = "'foreground'") val appState: String = "foreground",
+    @ColumnInfo(defaultValue = "'visible'") val visibilityState: String = "visible",
+    val queuePosition: Int? = null,
+    val queueTotal: Int? = null,
+    val dedupeCooldownInfo: String? = null,
+    @ColumnInfo(defaultValue = "'resolved'") val outcomeStatus: String = "resolved",
+    val reason: String? = null,
+    val errorDetail: String? = null,
+    val durationMs: Long? = null,
     val timestampMs: Long,
-    val canUndo: Boolean = false,
 )
 
 @Entity(tableName = "skills_prompts")

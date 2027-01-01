@@ -50,4 +50,57 @@ object MuseHubMigrations {
             )
         }
     }
+
+    val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `audit_events_new` (
+                    `id` TEXT NOT NULL,
+                    `accountId` TEXT NOT NULL,
+                    `accountDisplayName` TEXT NOT NULL DEFAULT '',
+                    `slotLabel` TEXT NOT NULL DEFAULT 'shared',
+                    `approvalId` TEXT NOT NULL,
+                    `toolAction` TEXT NOT NULL DEFAULT '',
+                    `category` TEXT NOT NULL,
+                    `targetHost` TEXT NOT NULL,
+                    `repository` TEXT,
+                    `branchRef` TEXT,
+                    `targetPath` TEXT,
+                    `summary` TEXT NOT NULL,
+                    `source` TEXT NOT NULL,
+                    `decision` TEXT NOT NULL,
+                    `policyLevel` TEXT NOT NULL DEFAULT '',
+                    `createdTrustRule` INTEGER NOT NULL DEFAULT 0,
+                    `trustRuleId` TEXT,
+                    `trustRuleScope` TEXT,
+                    `buttonMatched` TEXT,
+                    `matchStrategy` TEXT NOT NULL DEFAULT 'data-testid',
+                    `triggerSource` TEXT NOT NULL DEFAULT 'fresh_mutation',
+                    `appState` TEXT NOT NULL DEFAULT 'foreground',
+                    `visibilityState` TEXT NOT NULL DEFAULT 'visible',
+                    `queuePosition` INTEGER,
+                    `queueTotal` INTEGER,
+                    `dedupeCooldownInfo` TEXT,
+                    `outcomeStatus` TEXT NOT NULL DEFAULT 'resolved',
+                    `reason` TEXT,
+                    `errorDetail` TEXT,
+                    `durationMs` INTEGER,
+                    `timestampMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                INSERT INTO `audit_events_new` (id, accountId, approvalId, category, targetHost, summary, source, decision, timestampMs)
+                SELECT id, accountId, approvalId, category, host, summary, source, decision, timestampMs FROM `audit_events`
+                """.trimIndent(),
+            )
+            db.execSQL("DROP TABLE `audit_events`")
+            db.execSQL("ALTER TABLE `audit_events_new` RENAME TO `audit_events`")
+            db.execSQL("CREATE UNIQUE INDEX `index_audit_events_approvalId` ON `audit_events` (`approvalId`)")
+            db.execSQL("CREATE INDEX `index_audit_events_timestampMs` ON `audit_events` (`timestampMs`)")
+        }
+    }
 }
