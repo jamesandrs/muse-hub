@@ -2,6 +2,8 @@ package com.bidunnn.musehub.feature.hub
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bidunnn.musehub.core.automation.ApprovalActionResult
+import com.bidunnn.musehub.core.automation.toastLabel
 import com.bidunnn.musehub.core.automation.ApprovalCoordinator
 import com.bidunnn.musehub.core.automation.PendingApproval
 import com.bidunnn.musehub.core.automation.PendingApprovalStore
@@ -35,6 +37,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -143,20 +146,38 @@ class HubViewModel @Inject constructor(
     fun observeAttributionItems(snapshotId: String): Flow<List<QuotaAttributionItemEntity>> =
         quotaRepository.observeAttributionItems(snapshotId)
 
-    fun refreshQuota(account: AccountEntity) {
-        when (val result = webViewPool.refreshQuota(account.id, isSleeping = account.isSleeping)) {
-            QuotaRefreshResult.Requested -> toastManager.show("Checking ${account.displayName} quota (passive)", ToastSeverity.INFO)
-            is QuotaRefreshResult.Skipped -> toastManager.show(result.reason, ToastSeverity.WARNING)
-        }
-    }
+    fun refreshQuota(account: AccountEntity): QuotaRefreshResult =
+        webViewPool.refreshQuota(account.id, isSleeping = account.isSleeping)
 
     fun onQueryChange(value: String) { query.value = value }
     fun onFilterChange(value: HubFilter) { filter.value = value }
     fun openAddDialog() { showAdd.value = true }
     fun dismissAddDialog() { showAdd.value = false }
-    fun allowPending(id: String) = approvalCoordinator.resolveManually(id, ApprovalDecision.ALLOW)
-    fun alwaysPending(id: String) = approvalCoordinator.resolveManually(id, ApprovalDecision.ALWAYS_ALLOW)
-    fun denyPending(id: String) = approvalCoordinator.resolveManually(id, ApprovalDecision.DENY)
+
+    private val _inFlightPendingIds = MutableStateFlow<Set<String>>(emptySet())
+    val inFlightPendingIds: StateFlow<Set<String>> = _inFlightPendingIds.asStateFlow()
+
+    fun allowPending(id: String) = resolvePending(id, ApprovalDecision.ALLOW)
+    fun alwaysPending(id: String) = resolvePending(id, ApprovalDecision.ALWAYS_ALLOW)
+    fun denyPending(id: String) = resolvePending(id, ApprovalDecision.DENY)
+
+    private fun resolvePending(id: String, decision: ApprovalDecision) {
+        if (id in _inFlightPendingIds.value) return
+        _inFlightPendingIds.value = _inFlightPendingIds.value + id
+        approvalCoordinator.resolveManually(id, decision) { result ->
+            viewModelScope.launch {
+                _inFlightPendingIds.value = _inFlightPendingIds.value - id
+                when (result) {
+                    is ApprovalActionResult.Executed -> toastManager.show(result.toastLabel(), ToastSeverity.SUCCESS)
+                    is ApprovalActionResult.AlreadyResolved -> toastManager.show("Already resolved in chat", ToastSeverity.INFO)
+                    is ApprovalActionResult.UnavailableSlept -> toastManager.show("Account is sleeping — open chat to resume & approve", ToastSeverity.WARNING)
+                    is ApprovalActionResult.UnavailableSlotProcess -> toastManager.show("Approval actions require opening this isolated slot", ToastSeverity.WARNING)
+                    ApprovalActionResult.HardBlocked -> toastManager.show("Blocked by Hard Safety Guard", ToastSeverity.ERROR)
+                    is ApprovalActionResult.Failed -> toastManager.show("Action failed: ${result.reason}", ToastSeverity.ERROR)
+                }
+            }
+        }
+    }
 
     fun createAccount(name: String, regionPresetId: String, mode: IsolationMode) {
         val trimmed = name.trim()

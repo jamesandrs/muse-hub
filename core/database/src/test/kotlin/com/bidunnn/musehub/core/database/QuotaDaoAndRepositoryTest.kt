@@ -176,4 +176,91 @@ class QuotaDaoAndRepositoryTest {
         assertEquals(14, latest.weeklyFreePercent)
         assertEquals(QuotaSourceStatus.AWAITING_RESET_SYNC, latest.sourceStatus)
     }
+
+    @Test
+    fun structuredBonusPersistsAndPartialRefreshKeepsItMarkedStale() = runTest {
+        seedAccount()
+        val resetMs = fixedNowMs + 86_400_000L
+        repository.recordReading(
+            "acc-1",
+            ParsedQuotaReading(
+                weeklyFreePercent = 50,
+                bonusRemainingValue = 946.0,
+                bonusUnitLabel = "M tokens left",
+                bonusRawText = "95% remaining · 946M tokens left · Never expires",
+                bonusPercentRemaining = 95,
+                bonusLeftText = "946M tokens left",
+                bonusNeverExpires = true,
+                attributionItems = listOf(
+                    QuotaAttributionItem(QuotaBucketKind.FREE_WEEKLY, "Weekly free", percentRemaining = 50),
+                    QuotaAttributionItem(
+                        QuotaBucketKind.ADDITIONAL,
+                        "Additional tokens · Never expires",
+                        remainingValue = 946.0,
+                        unitLabel = "946M tokens left",
+                        percentRemaining = 95,
+                    ),
+                ),
+                resetAtUtcMs = resetMs,
+                capturedAtMs = fixedNowMs - 60_000L,
+            ),
+        )
+        val first = db.quotaDao().getLatestForAccount("acc-1")!!
+        assertEquals(95, first.bonusPercentRemaining)
+        assertEquals("946M tokens left", first.bonusLeftText)
+        assertTrue(first.bonusNeverExpires)
+        assertFalse(first.bonusStale)
+        val firstItems = db.quotaDao().observeItemsForSnapshot(first.id).first()
+        assertTrue(firstItems.any { it.bucketKind == QuotaBucketKind.ADDITIONAL })
+
+        assertTrue(
+            repository.recordReading(
+                "acc-1",
+                ParsedQuotaReading(
+                    weeklyFreePercent = 50,
+                    attributionItems = listOf(
+                        QuotaAttributionItem(QuotaBucketKind.FREE_WEEKLY, "Weekly free", percentRemaining = 50),
+                    ),
+                    capturedAtMs = fixedNowMs,
+                ),
+            ),
+        )
+        val second = db.quotaDao().getLatestForAccount("acc-1")!!
+        assertEquals(946.0, second.bonusRemainingValue!!, 0.001)
+        assertEquals(95, second.bonusPercentRemaining)
+        assertEquals("946M tokens left", second.bonusLeftText)
+        assertTrue(second.bonusNeverExpires)
+        assertTrue(second.bonusStale)
+        val secondItems = db.quotaDao().observeItemsForSnapshot(second.id).first()
+        assertTrue(secondItems.any { it.bucketKind == QuotaBucketKind.ADDITIONAL })
+        assertTrue(db.accountDao().getById("acc-1")!!.quotaBonusText!!.contains("946M tokens left"))
+    }
+
+    @Test
+    fun partialReadingPreservesPriorValidQuotaAndReset() = runTest {
+        seedAccount()
+        val resetMs = fixedNowMs + 86_400_000L
+        repository.recordReading(
+            "acc-1",
+            ParsedQuotaReading(
+                weeklyFreePercent = 72,
+                bonusRawText = "40 tokens",
+                resetAtUtcMs = resetMs,
+                capturedAtMs = fixedNowMs - 60_000L,
+            ),
+        )
+        val saved = repository.recordReading(
+            "acc-1",
+            ParsedQuotaReading(weeklyFreePercent = null, capturedAtMs = fixedNowMs),
+        )
+        assertTrue(saved)
+        val latest = db.quotaDao().getLatestForAccount("acc-1")!!
+        assertEquals(72, latest.weeklyFreePercent)
+        assertEquals("40 tokens", latest.bonusRawText)
+        assertEquals(resetMs, latest.resetAtUtcMs)
+        val account = db.accountDao().getById("acc-1")!!
+        assertEquals(72, account.quotaWeeklyPercent)
+        assertEquals("40 tokens", account.quotaBonusText)
+        assertEquals(resetMs, account.quotaResetAtUtcMs)
+    }
 }

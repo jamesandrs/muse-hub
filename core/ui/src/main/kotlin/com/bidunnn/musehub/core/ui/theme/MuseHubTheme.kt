@@ -21,11 +21,12 @@ fun MuseHubTheme(
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
-    val palette = when (themeMode) {
-        ThemeMode.SYSTEM -> if (systemDark) DarkMuseHubColors else LightMuseHubColors
-        ThemeMode.LIGHT -> LightMuseHubColors
-        ThemeMode.DARK -> DarkMuseHubColors
-        ThemeMode.OLED -> OledMuseHubColors
+    val palette = if (!themeMode.isDark(systemDark)) {
+        LightMuseHubColors
+    } else if (themeMode == ThemeMode.OLED) {
+        OledMuseHubColors
+    } else {
+        DarkMuseHubColors
     }
     val m3Scheme = if (palette.isDark) {
         darkColorScheme(

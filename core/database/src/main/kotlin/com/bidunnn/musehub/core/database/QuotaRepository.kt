@@ -3,7 +3,10 @@ package com.bidunnn.musehub.core.database
 import androidx.room.withTransaction
 import com.bidunnn.musehub.core.common.quota.ParsedQuotaReading
 import com.bidunnn.musehub.core.common.quota.QuotaAttributionResolver
+import com.bidunnn.musehub.core.common.quota.QuotaBonusFormatter
 import com.bidunnn.musehub.core.common.quota.QuotaPreviousSnapshot
+import com.bidunnn.musehub.core.common.quota.QuotaPriorValues
+import com.bidunnn.musehub.core.common.quota.QuotaReadingMerge
 import com.bidunnn.musehub.core.common.quota.QuotaSourceStatus
 import java.time.Clock
 import java.util.UUID
@@ -37,6 +40,20 @@ class QuotaRepository @Inject constructor(
             if (previous != null && reading.capturedAtMs <= previous.capturedAtMs) {
                 return@withTransaction false
             }
+            val prior = previous?.let {
+                QuotaPriorValues(
+                    weeklyFreePercent = it.weeklyFreePercent,
+                    bonusRemainingValue = it.bonusRemainingValue,
+                    bonusUnitLabel = it.bonusUnitLabel,
+                    bonusRawText = it.bonusRawText,
+                    bonusPercentRemaining = it.bonusPercentRemaining,
+                    bonusLeftText = it.bonusLeftText,
+                    bonusNeverExpires = it.bonusNeverExpires,
+                    bonusStale = it.bonusStale,
+                    resetAtUtcMs = it.resetAtUtcMs,
+                )
+            }
+            val merged = QuotaReadingMerge.merge(prior, reading, nowMs)
             val prevSnapshot = previous?.let {
                 QuotaPreviousSnapshot(
                     weeklyFreePercent = it.weeklyFreePercent,
@@ -44,11 +61,15 @@ class QuotaRepository @Inject constructor(
                     capturedAtMs = it.capturedAtMs,
                 )
             }
-            val resolved = QuotaAttributionResolver.resolve(reading, prevSnapshot)
-            val resetMs = reading.resetAtUtcMs
+            val resolved = QuotaAttributionResolver.resolve(merged, prevSnapshot)
+            val resetMs = merged.resetAtUtcMs
             val sourceStatus = when {
                 resetMs != null && nowMs >= resetMs -> QuotaSourceStatus.AWAITING_RESET_SYNC
-                reading.weeklyFreePercent == null && reading.bonusRemainingValue == null && reading.bonusRawText.isNullOrBlank() ->
+                merged.weeklyFreePercent == null &&
+                    merged.bonusRemainingValue == null &&
+                    merged.bonusRawText.isNullOrBlank() &&
+                    merged.bonusPercentRemaining == null &&
+                    merged.bonusLeftText.isNullOrBlank() ->
                     QuotaSourceStatus.UNAVAILABLE
                 else -> QuotaSourceStatus.FRESH
             }
@@ -56,11 +77,15 @@ class QuotaRepository @Inject constructor(
             val snapshot = QuotaSnapshotEntity(
                 id = snapshotId,
                 accountId = accountId,
-                weeklyFreePercent = reading.weeklyFreePercent?.coerceIn(0, 100),
-                bonusRemainingValue = reading.bonusRemainingValue,
-                bonusUnitLabel = reading.bonusUnitLabel,
-                bonusRawText = reading.bonusRawText,
-                resetAtUtcMs = reading.resetAtUtcMs,
+                weeklyFreePercent = merged.weeklyFreePercent?.coerceIn(0, 100),
+                bonusRemainingValue = merged.bonusRemainingValue,
+                bonusUnitLabel = merged.bonusUnitLabel,
+                bonusRawText = merged.bonusRawText,
+                bonusPercentRemaining = merged.bonusPercentRemaining,
+                bonusLeftText = merged.bonusLeftText,
+                bonusNeverExpires = merged.bonusNeverExpires,
+                bonusStale = merged.bonusStale,
+                resetAtUtcMs = merged.resetAtUtcMs,
                 sourceStatus = sourceStatus,
                 attributionTier = resolved.tier,
                 estimatedDeltaPercent = resolved.estimatedDeltaPercent,
@@ -83,11 +108,15 @@ class QuotaRepository @Inject constructor(
             quotaDao.insertSnapshotWithItems(snapshot, items)
             quotaDao.pruneOlderThan(accountId, keepCount = MAX_SNAPSHOTS_PER_ACCOUNT)
 
-            val bonusDisplay = reading.bonusRawText?.takeIf { it.isNotBlank() }
-                ?: reading.bonusRemainingValue?.let { value ->
-                    val formatted = if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
-                    listOfNotNull(formatted, reading.bonusUnitLabel?.takeIf { it.isNotBlank() }).joinToString(" ")
-                }
+            val bonusDisplay = QuotaBonusFormatter.display(
+                raw = merged.bonusRawText,
+                percentRemaining = merged.bonusPercentRemaining,
+                leftText = merged.bonusLeftText,
+                remainingValue = merged.bonusRemainingValue,
+                unitLabel = merged.bonusUnitLabel,
+                neverExpires = merged.bonusNeverExpires,
+                stale = false,
+            )
             accountDao.updateQuota(
                 id = accountId,
                 pct = snapshot.weeklyFreePercent,

@@ -75,4 +75,22 @@ class QueueAuditUiTest {
         assertTrue(shouldShowRevokeTrust(event(createdTrustRule = true)))
         assertFalse(shouldShowRevokeTrust(event(createdTrustRule = false)))
     }
+
+    @Test fun quickActionsRespectHardBlockAndAllowQuickActionsFlag() {
+        val request = com.bidunnn.musehub.core.automation.ApprovalRequest(
+            approvalId = "ap_q",
+            accountId = "acc_1",
+            category = ApprovalCategory.ACTION,
+            targetHost = "github.com",
+            summary = "Delete a GitHub file",
+            availableButtons = listOf(com.bidunnn.musehub.core.automation.ButtonOption.ALLOW_ONCE, com.bidunnn.musehub.core.automation.ButtonOption.DENY),
+            detectedAtMs = 0L,
+        )
+        val hard = com.bidunnn.musehub.core.automation.PendingApproval(request, "Main", true, "blocked", allowQuickActions = false)
+        val reviewOnly = com.bidunnn.musehub.core.automation.PendingApproval(request, "Main", false, "watch", allowQuickActions = false)
+        val standard = com.bidunnn.musehub.core.automation.PendingApproval(request, "Main", false, "watch", allowQuickActions = true)
+        assertEquals(ApprovalQuickActionKind.HARD_BLOCKED, quickActionKind(hard))
+        assertEquals(ApprovalQuickActionKind.REVIEW_ONLY, quickActionKind(reviewOnly))
+        assertEquals(ApprovalQuickActionKind.STANDARD, quickActionKind(standard))
+    }
 }

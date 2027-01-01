@@ -1,9 +1,13 @@
 package com.bidunnn.musehub.core.automation
 
+import android.os.Handler
+import android.os.Looper
 import android.webkit.WebView
 import androidx.annotation.UiThread
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -17,7 +21,9 @@ import kotlinx.serialization.json.jsonPrimitive
 object ApprovalBridge {
     private val ALLOWED_ORIGINS = setOf("https://muse.ai", "https://*.muse.ai")
     private const val JS_OBJECT = "MuseApprovalBridge"
+    private const val EXEC_TIMEOUT_MS = 4_000L
     private val json = Json
+    private val pendingExec = ConcurrentHashMap<String, (ApprovalExecResult) -> Unit>()
 
     @UiThread
     fun attachBeforeFirstLoad(
@@ -28,6 +34,9 @@ object ApprovalBridge {
         onCardDetected: (ApprovalRequest) -> Unit,
         onCardGone: (accountId: String, approvalId: String) -> Unit,
         onBannerDetected: (accountId: String, label: String) -> Unit,
+        onSnapshot: (accountId: String, liveIds: Set<String>, hasBanner: Boolean, panelOpen: Boolean) -> Unit = { _, _, _, _ -> },
+        onOpenerResult: (accountId: String, pendingSignal: String, pendingCount: Int) -> Unit = { _, _, _ -> },
+        onOpenerClick: (accountId: String, diagnostic: AutoOpenClickDiagnostic) -> Unit = { _, _ -> },
     ) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
         WebViewCompat.addWebMessageListener(webView, JS_OBJECT, ALLOWED_ORIGINS) { _, message, _, isMainFrame, _ ->
@@ -43,6 +52,35 @@ object ApprovalBridge {
                 "card_gone" -> {
                     val id = obj.string("id")?.takeIf { it.isNotBlank() } ?: return@addWebMessageListener
                     onCardGone(accountId, id)
+                }
+                "snapshot" -> {
+                    val liveIds = (obj["visibleIds"] as? JsonArray)?.mapNotNull { element ->
+                        runCatching { element.jsonPrimitive.content }.getOrNull()
+                    }?.toSet() ?: emptySet()
+                    onSnapshot(accountId, liveIds, obj.bool("hasBanner"), obj.bool("panelOpen"))
+                }
+                "opener_result" -> {
+                    val signal = obj.string("pendingSignal") ?: return@addWebMessageListener
+                    val count = obj.int("pendingCount") ?: return@addWebMessageListener
+                    onOpenerResult(accountId, signal, count)
+                }
+                "opener_click" -> {
+                    onOpenerClick(
+                        accountId,
+                        AutoOpenClickDiagnostic(
+                            controlTag = obj.string("controlTag").orEmpty(),
+                            role = obj.string("role").orEmpty(),
+                            matchedRule = obj.string("matchedRule").orEmpty(),
+                            pendingSignal = obj.string("pendingSignal").orEmpty(),
+                            insideDrawerOrNav = obj.bool("insideDrawerOrNav"),
+                            cooldownState = obj.string("cooldownState").orEmpty(),
+                        ),
+                    )
+                }
+                "exec_result" -> {
+                    val reqId = obj.string("reqId") ?: return@addWebMessageListener
+                    val callback = pendingExec.remove(reqId) ?: return@addWebMessageListener
+                    callback(ApprovalExecResult(obj.bool("ok"), obj.string("reason").orEmpty()))
                 }
             }
         }
@@ -102,10 +140,37 @@ object ApprovalBridge {
 
     @UiThread
     fun executeDecision(webView: WebView, approvalId: String, button: ButtonOption, onResult: (Boolean) -> Unit) {
+        executeDecisionVerified(webView, approvalId, button) { result -> onResult(result.ok) }
+    }
+
+    @UiThread
+    fun executeDecisionVerified(
+        webView: WebView,
+        approvalId: String,
+        button: ButtonOption,
+        onResult: (ApprovalExecResult) -> Unit,
+    ) {
+        val reqId = UUID.randomUUID().toString()
+        pendingExec[reqId] = onResult
+        val handler = Handler(Looper.getMainLooper())
+        val timeout = Runnable {
+            pendingExec.remove(reqId)?.invoke(ApprovalExecResult(false, "exec_timeout"))
+        }
+        handler.postDelayed(timeout, EXEC_TIMEOUT_MS)
         val idJs = json.encodeToString(approvalId)
         val btnJs = json.encodeToString(button.name)
-        webView.evaluateJavascript("window.__mhExecuteApproval && window.__mhExecuteApproval($idJs,$btnJs);") { raw ->
-            onResult(raw != null && raw.trim() == "true")
+        val reqJs = json.encodeToString(reqId)
+        val js = "(function(){if(window.__mhExecuteApprovalAsync){window.__mhExecuteApprovalAsync($idJs,$btnJs,$reqJs);return \"async\";}return window.__mhExecuteApproval?String(window.__mhExecuteApproval($idJs,$btnJs)):\"missing\";})()"
+        webView.evaluateJavascript(js) { raw ->
+            val result = raw?.trim()?.trim('"').orEmpty()
+            if (result == "async") return@evaluateJavascript
+            handler.removeCallbacks(timeout)
+            val callback = pendingExec.remove(reqId)
+            when (result) {
+                "true" -> callback?.invoke(ApprovalExecResult(true, "legacy_click"))
+                "missing" -> callback?.invoke(ApprovalExecResult(false, "bridge_missing"))
+                else -> callback?.invoke(ApprovalExecResult(false, "button_not_found"))
+            }
         }
     }
 

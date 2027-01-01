@@ -79,4 +79,106 @@ class ApprovalWatcherScriptTest {
         assertTrue(js.contains("允許"))
         assertTrue(js.contains("setuju"))
     }
+
+    @Test fun usesRealPointerEventsAndFiltersUnclickableButtons() {
+        val js = ApprovalWatcherScript.build(isWatched = true)
+        assertTrue(js.contains("PointerEvent"))
+        assertTrue(js.contains("isElClickable"))
+        assertTrue(js.contains("checkVisibility"))
+        assertTrue(js.contains("aria-disabled"))
+        assertTrue(js.contains("inert"))
+        assertTrue(js.contains("pointerEvents"))
+        assertTrue(js.contains("clientX"))
+        assertTrue(js.contains("getBoundingClientRect"))
+    }
+
+    @Test fun supportsRadixMoreAllowOptionsMenu() {
+        val js = ApprovalWatcherScript.build(isWatched = true)
+        assertTrue(js.contains("aria-haspopup"))
+        assertTrue(js.contains("aria-controls"))
+        assertTrue(js.contains("menuitem"))
+        assertTrue(js.contains("always_option_not_found"))
+        assertTrue(js.contains("Escape"))
+    }
+
+    @Test fun expandsBannerWithRedrawRescansAndObservesAttributes() {
+        val js = ApprovalWatcherScript.build(isWatched = true)
+        assertTrue(js.contains("data-hatch-background-approval-surface"))
+        assertTrue(js.contains("aria-pressed"))
+        assertTrue(js.contains("data-hatch-avatar-interaction"))
+        assertTrue(js.contains("[150,400,900,1500]"))
+        assertTrue(js.contains("attributes:true"))
+        assertTrue(js.contains("attributeFilter"))
+        assertTrue(js.contains("aria-expanded"))
+    }
+
+    @Test fun fallbackIdsAreDeterministicWithoutDomNonce() {
+        val js = ApprovalWatcherScript.build(isWatched = true)
+        assertFalse(js.contains("_nonceSeq"))
+        assertFalse(js.contains("_nodeState"))
+        assertFalse(js.contains("WeakMap"))
+        assertTrue(js.contains("\"fp_\"+fnv1a(base)"))
+    }
+
+    @Test fun autoOpenerNeverMatchesChatTitlesDrawerRowsOrResolvedHistory() {
+        val js = ApprovalWatcherScript.build(isWatched = true)
+        assertTrue(js.contains("isInsideDrawerOrNav"))
+        assertTrue(js.contains("a[href*=\"/thread/\"]"))
+        assertTrue(js.contains("hatch-thread-row"))
+        assertTrue(js.contains("nav,aside,[data-sidebar]"))
+        assertTrue(js.contains("isResolvedHistory"))
+        assertTrue(js.contains("RESOLVED_HISTORY_RE"))
+        assertTrue(js.contains("isSafeOpener"))
+        assertTrue(js.contains("Approvals history"))
+        assertTrue(js.contains("1 scheduled task"))
+        assertTrue(js.contains("Today"))
+        assertFalse("Bare Review must not be a banner matcher", js.contains("BANNER_RE=/\\b(Review|"))
+        assertFalse("Bare Review must not be an approvals tab matcher", js.contains("APPROVALS_TAB_RE=/\\b(Approvals|Approval|Review"))
+        assertTrue("Genuine pending banner phrases must remain", js.contains("Needs review"))
+        assertTrue(js.contains("Needs approval"))
+        assertTrue(js.contains("Passing review request"))
+    }
+
+    @Test fun autoOpenerRequiresPositivePendingSignalAndEmitsRedactedClickDiagnostics() {
+        val js = ApprovalWatcherScript.build(isWatched = true)
+        assertTrue(js.contains("isPendingSignal"))
+        assertTrue(js.contains("PENDING_CONTEXT_RE"))
+        assertTrue(js.contains("REVIEW_CONTROL_RE"))
+        assertTrue(js.contains("isSafeOpener"))
+        assertTrue(js.contains("type:\"opener_click\""))
+        assertTrue(js.contains("controlTag"))
+        assertTrue(js.contains("matchedRule"))
+        assertTrue(js.contains("pendingSignal"))
+        assertTrue(js.contains("insideDrawerOrNav"))
+        assertTrue(js.contains("cooldownState"))
+        assertTrue(js.contains("type:\"opener_result\""))
+        assertTrue(js.contains("pendingCount"))
+        assertFalse("Opener diagnostics must not send raw banner text", js.contains("opener_click\",label"))
+        assertFalse(js.contains("document.cookie"))
+        assertFalse(js.contains("localStorage"))
+    }
+
+    @Test fun emitsSnapshotsAndVerifiesClicksBeforeReportingSuccess() {
+        val js = ApprovalWatcherScript.build(isWatched = true)
+        assertTrue(js.contains("type:\"snapshot\""))
+        assertTrue(js.contains("visibleIds"))
+        assertTrue(js.contains("hasBanner"))
+        assertTrue(js.contains("panelOpen"))
+        assertTrue(js.contains("__mhExecuteApprovalAsync"))
+        assertTrue(js.contains("exec_result"))
+        assertTrue(js.contains("click_no_effect"))
+        assertTrue(js.contains("already_gone"))
+        assertTrue(js.contains("pickButtons"))
+        assertTrue(js.contains("btnKind!==\"ALWAYS_ALLOW\"&&btnKind!==\"ALWAYS_RECIPIENT\""))
+        assertTrue(js.contains("candidate!==el"))
+    }
+
+    @Test fun alwaysRetryNeverClicksOneShotAllowFallback() {
+        val js = ApprovalWatcherScript.build(isWatched = true)
+        val retryBlock = js.substringAfter("if(!retried){", "").substringBefore("replyExec(id,reqId,false,\"click_no_effect\")", "")
+        assertFalse(retryBlock.contains("pickButton(c,btnKind)"))
+        assertTrue(retryBlock.contains("pickButtons(c,btnKind)"))
+        assertTrue(retryBlock.contains("ALWAYS_ALLOW"))
+        assertTrue(js.contains("always_option_not_found"))
+    }
 }

@@ -39,5 +39,11 @@ class CooldownAndQuotaTest {
 
         assertNull(QuotaParser.parse("Loading usage data..."))
         assertNull(QuotaParser.parse("Weekly usage: 150% remaining"))
+
+        val additionalBlock = QuotaParser.parse(
+            "Weekly usage: 50% used. Additional tokens\n5% used (946M tokens left)\nNever expires",
+        )
+        assertEquals(50, additionalBlock!!.weeklyPercentRemaining)
+        assertEquals("5% used (946M tokens left)", additionalBlock.bonusText)
     }
 }

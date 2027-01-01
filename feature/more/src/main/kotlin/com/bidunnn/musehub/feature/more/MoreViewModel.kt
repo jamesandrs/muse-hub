@@ -20,6 +20,8 @@ import com.bidunnn.musehub.core.database.QuotaRepository
 import com.bidunnn.musehub.core.database.QuotaSnapshotEntity
 import com.bidunnn.musehub.core.ui.feedback.ToastManager
 import com.bidunnn.musehub.core.ui.feedback.ToastSeverity
+import com.bidunnn.musehub.core.webviewengine.QuotaRefreshResult
+import com.bidunnn.musehub.core.webviewengine.WebViewPool
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Clock
 import java.time.LocalDate
@@ -41,6 +43,7 @@ class MoreViewModel @Inject constructor(
     val clock: Clock,
     private val backupService: BackupService,
     private val toastManager: ToastManager,
+    private val webViewPool: WebViewPool,
 ) : ViewModel() {
     private val fromDay = LocalDate.now(clock).toEpochDay() - 6L
 
@@ -61,6 +64,9 @@ class MoreViewModel @Inject constructor(
 
     fun observeAttributionItems(snapshotId: String): Flow<List<QuotaAttributionItemEntity>> =
         quotaRepository.observeAttributionItems(snapshotId)
+
+    fun refreshQuota(account: AccountEntity): QuotaRefreshResult =
+        webViewPool.refreshQuota(account.id, isSleeping = account.isSleeping)
 
     fun exportBackup(uri: Uri, passphrase: String, scope: BackupScope, accountId: String?, includeCookies: Boolean) {
         runBackup(

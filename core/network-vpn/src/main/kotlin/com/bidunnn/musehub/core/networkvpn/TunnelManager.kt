@@ -117,8 +117,7 @@ class TunnelManager @Inject constructor(
                     }
                     wireGuardEngine.stop()
                     activeTunnel = null
-                    _activeProxyEndpoint.value = null
-                    activeProxyAccountId = null
+                    clearActiveProxyOverride()
                 }
                 startWireGuardGroup(plan, accountId, confText, target, allowAnySupported)
             }
@@ -138,8 +137,7 @@ class TunnelManager @Inject constructor(
         }
         wireGuardEngine.stop()
         activeTunnel = null
-        _activeProxyEndpoint.value = null
-        activeProxyAccountId = null
+        clearActiveProxyOverride()
     }
 
     private suspend fun startWireGuardGroup(
@@ -149,6 +147,7 @@ class TunnelManager @Inject constructor(
         target: String,
         allowAnySupported: Boolean,
     ): TunnelConnectResult {
+        clearActiveProxyOverride()
         updateState(accountId, TunnelState.Connecting)
         plan.subscribers.forEach { updateState(it, TunnelState.Connecting) }
         return when (val up = wireGuardEngine.startFromConfigText(confText)) {
@@ -244,6 +243,7 @@ class TunnelManager @Inject constructor(
         target: String,
         requireExactRegion: Boolean,
     ): TunnelConnectResult {
+        clearActiveProxyOverride()
         if (prepareVpnConsent() != null) {
             return TunnelConnectResult.Started(TunnelState.FailedBlocked(target, null, "VPN permission consent required"))
         }
@@ -295,8 +295,7 @@ class TunnelManager @Inject constructor(
                 }
                 wireGuardEngine.stop()
                 activeTunnel = null
-                _activeProxyEndpoint.value = null
-                activeProxyAccountId = null
+                clearActiveProxyOverride()
                 val binding = bindingStore.loadActiveConf(conflict.requestedAccountId)
                 val bindingValue = if (binding is AppResult.Success) binding.value else null
                 val confText = bindingValue?.confText
@@ -480,6 +479,15 @@ class TunnelManager @Inject constructor(
             is TunnelConnectResult.Started -> AppResult.Success(result.state)
             is TunnelConnectResult.Conflict -> AppResult.Failure(AppError.Network("Tunnel conflict requires review"))
         }
+    }
+
+    private fun clearActiveProxyOverride() {
+        activeProxyAccountId?.let { id ->
+            relays.remove(id)?.close()
+            endpoints.remove(id)
+        }
+        _activeProxyEndpoint.value = null
+        activeProxyAccountId = null
     }
 
     suspend fun stopAccount(accountId: String) {

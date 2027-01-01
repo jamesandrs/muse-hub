@@ -53,6 +53,12 @@ interface AccountDao {
 
     @Query("UPDATE accounts SET avatarUri = :avatarUri WHERE id = :id")
     suspend fun updateAvatar(id: String, avatarUri: String?)
+
+    @Query("UPDATE accounts SET avatarLocalPath = :localPath, avatarSourceUrl = :sourceUrl, avatarSource = :source, avatarFetchedAtMs = :fetchedAtMs, avatarFetchFailedAtMs = NULL, avatarFailureCount = 0, avatarUri = NULL WHERE id = :id")
+    suspend fun updateAvatarSuccess(id: String, localPath: String, sourceUrl: String?, source: String, fetchedAtMs: Long)
+
+    @Query("UPDATE accounts SET avatarFetchFailedAtMs = :failedAtMs, avatarFailureCount = :failureCount WHERE id = :id")
+    suspend fun updateAvatarFailure(id: String, failedAtMs: Long, failureCount: Int)
 }
 
 @Dao

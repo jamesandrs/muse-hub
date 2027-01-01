@@ -35,6 +35,15 @@ object SpoofScriptBuilder {
         val platJson = jsStr(config.platform)
         val chPlatJson = jsStr(config.chPlatform)
         val chMobile = config.chMobile
+        val chromeMajor = Regex("Chrome/(\\d+)").find(cleanUa)?.groupValues?.getOrNull(1) ?: "138"
+        val androidVer = Regex("Android\\s+([0-9.]+)").find(cleanUa)?.groupValues?.getOrNull(1) ?: "15.0.0"
+        val desktop = config.devicePreset == DevicePresetKind.DESKTOP_CHROME || !config.chMobile
+        val uaModel = if (desktop) "" else "Pixel 9 Pro"
+        val uaPlatformVersion = if (desktop) "" else androidVer
+        val uaFullVersion = "$chromeMajor.0.0.0"
+        val uaArch = if (desktop) "x86" else "arm64"
+        val uaBitness = if (desktop) "64" else "64"
+        val brandsJson = "[{brand:\"Not)A;Brand\",version:\"24\"},{brand:\"Chromium\",version:${jsStr(chromeMajor)}},{brand:\"Google Chrome\",version:${jsStr(chromeMajor)}}]"
 
         val sb = StringBuilder()
         sb.append("(function(){if(window.__mhSpoofed)return;window.__mhSpoofed=true;")
@@ -47,8 +56,9 @@ object SpoofScriptBuilder {
         sb.append("def(navigator,\"deviceMemory\",${config.deviceMemoryGb});")
         sb.append("def(screen,\"width\",${config.screenWidth});def(screen,\"height\",${config.screenHeight});")
         sb.append("def(window,\"devicePixelRatio\",${config.devicePixelRatio});")
-        sb.append("var brands=[{brand:\"Chromium\",version:\"138\"},{brand:\"Google Chrome\",version:\"138\"},{brand:\"Not)A;Brand\",version:\"24\"}];")
-        sb.append("var uad={brands:brands,mobile:$chMobile,platform:$chPlatJson,getHighEntropyValues:function(hints){var o={architecture:\"arm64\",bitness:\"64\",brands:brands,fullVersionList:brands,mobile:$chMobile,model:\"Pixel 9 Pro\",platform:$chPlatJson,platformVersion:\"15.0.0\",uaFullVersion:\"138.0.0.0\",wow64:false};return Promise.resolve(o);}};")
+        sb.append("var brands=$brandsJson;")
+        sb.append("var fullBrands=[{brand:\"Not)A;Brand\",version:\"24.0.0.0\"},{brand:\"Chromium\",version:${jsStr(uaFullVersion)}},{brand:\"Google Chrome\",version:${jsStr(uaFullVersion)}}];")
+        sb.append("var uad={brands:brands,mobile:$chMobile,platform:$chPlatJson,getHighEntropyValues:function(hints){var o={architecture:${jsStr(uaArch)},bitness:${jsStr(uaBitness)},brands:brands,fullVersionList:fullBrands,mobile:$chMobile,model:${jsStr(uaModel)},platform:$chPlatJson,platformVersion:${jsStr(uaPlatformVersion)},uaFullVersion:${jsStr(uaFullVersion)},wow64:false};return Promise.resolve(o);}};")
         sb.append("def(navigator,\"userAgentData\",uad);")
         if (config.spoofLanguage) {
             sb.append("def(navigator,\"language\",${jsStr(primaryLang)});")

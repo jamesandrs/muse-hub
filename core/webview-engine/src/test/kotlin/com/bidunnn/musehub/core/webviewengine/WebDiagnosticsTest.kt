@@ -61,6 +61,8 @@ class WebDiagnosticsTest {
 
     @Test fun wsDetailKeepsCodeOnly() {
         assertEquals("close 1006", WebDiagRedactor.wsDetail(1006))
+        assertEquals("close 1000 clean", WebDiagRedactor.wsDetail(1000, true))
+        assertEquals("close 1006 abnormal", WebDiagRedactor.wsDetail(1006, false))
         assertEquals("close 0", WebDiagRedactor.wsDetail(0))
         assertEquals("close -1", WebDiagRedactor.wsDetail(-1))
     }

@@ -22,27 +22,45 @@ import com.bidunnn.musehub.core.networkvpn.TunnelState
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
 
+fun workspaceTunnelState(accountId: String, states: Map<String, TunnelState>): TunnelState? =
+    if (accountId == "split") null else states[accountId] ?: TunnelState.Idle
+
 @Composable
 fun FailClosedShield(
-    state: TunnelState.FailedBlocked,
+    state: TunnelState,
     onRetryTunnel: () -> Unit,
     onOpenNetwork: () -> Unit,
     onSleepProfile: () -> Unit,
 ) {
     val colors = MuseHubTheme.colors
+    val title = when (state) {
+        TunnelState.Idle -> "Connection paused"
+        TunnelState.Connecting -> "Connecting…"
+        TunnelState.Verifying -> "Verifying exit…"
+        is TunnelState.VerifiedConnected -> "Connection verified"
+        is TunnelState.FailedBlocked -> "Connection paused"
+    }
     Box(Modifier.fillMaxSize().background(colors.bgCanvas).padding(20.dp), contentAlignment = Alignment.Center) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(colors.bgSurface).border(1.dp, colors.statusDanger, RoundedCornerShape(20.dp)).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Connection paused", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary)
+            Text(title, style = MuseHubTextStyles.SubTitle, color = colors.textPrimary)
             Text("Fail-Closed Guard stopped traffic before your real IP could leak (0 B leaked).", style = MuseHubTextStyles.Body, color = colors.textSecondary)
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.bgWell)) {
-                DiffRow("Expected", state.expectedRegion, colors.statusOk)
-                HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
-                DiffRow("Detected", state.detectedRegion ?: "Blocked", colors.statusDanger)
+            when (state) {
+                is TunnelState.FailedBlocked -> {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.bgWell)) {
+                        DiffRow("Expected", state.expectedRegion, colors.statusOk)
+                        HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+                        DiffRow("Detected", state.detectedRegion ?: "Blocked", colors.statusDanger)
+                    }
+                    Text(state.reason, style = MuseHubTextStyles.Meta, color = colors.statusDanger)
+                }
+                TunnelState.Idle -> Text("No verified tunnel exit is active for this profile.", style = MuseHubTextStyles.Meta, color = colors.textSecondary)
+                TunnelState.Connecting -> Text("Waiting for tunnel handshake and exit verification.", style = MuseHubTextStyles.Meta, color = colors.textSecondary)
+                TunnelState.Verifying -> Text("Checking exit location against the expected region.", style = MuseHubTextStyles.Meta, color = colors.textSecondary)
+                is TunnelState.VerifiedConnected -> Unit
             }
-            Text(state.reason, style = MuseHubTextStyles.Meta, color = colors.statusDanger)
             Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(colors.ctaContainer).clickable(onClick = onRetryTunnel), contentAlignment = Alignment.Center) {
                 Text("Retry tunnel", style = MuseHubTextStyles.Control, color = colors.ctaOnContainer)
             }

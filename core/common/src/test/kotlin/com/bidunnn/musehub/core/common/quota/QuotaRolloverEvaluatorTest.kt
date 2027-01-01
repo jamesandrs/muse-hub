@@ -59,4 +59,18 @@ class QuotaRolloverEvaluatorTest {
         assertEquals(QuotaSourceStatus.STALE, result.sourceStatus)
         assertEquals(QuotaHealth.HEALTHY, result.health)
     }
+
+    @Test
+    fun missingFetchTimestampWithKnownPercentIsStaleNotFresh() {
+        val result = evaluator.evaluate(64, nowMs + 86_400_000L, null)
+        assertEquals(QuotaSourceStatus.STALE, result.sourceStatus)
+        assertEquals(QuotaHealth.HEALTHY, result.health)
+    }
+
+    @Test
+    fun missingPercentWithFetchTimestampIsUnavailable() {
+        val result = evaluator.evaluate(null, nowMs + 86_400_000L, nowMs - 1_000L)
+        assertEquals(QuotaSourceStatus.UNAVAILABLE, result.sourceStatus)
+        assertEquals(QuotaHealth.UNAVAILABLE, result.health)
+    }
 }

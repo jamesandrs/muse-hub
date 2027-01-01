@@ -101,4 +101,105 @@ class HubQuotaUiStateTest {
         assertEquals(1, sheet.items.size)
         assertNull(HubQuotaMapper.buildSummary(listOf(acc), mapOf("d" to snapshot), emptyMap(), clock).handoff)
     }
+
+    @Test
+    fun weeklyFreeItemPercentFillsMissingTopLevelPercentForDetailAndHeaderParity() {
+        val acc = account("p", "Parity", pct = null, bonus = null, resetMs = nowMs + 86_400_000L, fetchedMs = nowMs - 60_000L)
+        val snapshot = QuotaSnapshotEntity(
+            id = "s-parity",
+            accountId = "p",
+            weeklyFreePercent = null,
+            resetAtUtcMs = nowMs + 86_400_000L,
+            sourceStatus = QuotaSourceStatus.FRESH,
+            attributionTier = QuotaAttributionTier.TIER_1_EXPLICIT,
+            capturedAtMs = nowMs - 60_000L,
+        )
+        val items = listOf(
+            QuotaAttributionItemEntity(
+                id = "i-free",
+                snapshotId = "s-parity",
+                bucketKind = QuotaBucketKind.FREE_WEEKLY,
+                label = "Weekly free",
+                percentRemaining = 52,
+                isEstimated = false,
+            ),
+        )
+        val sheet = HubQuotaMapper.buildAttributionSheet(acc, snapshot, items, clock)
+        assertEquals("52%", sheet.weeklyPercentText)
+        assertEquals("52%", sheet.items.single().valueText)
+        assertTrue(sheet.sourceStatusLabel == "Fresh")
+    }
+
+    @Test
+    fun bonusSnapshotFieldsRenderInBonusRowAndAttributionBreakdown() {
+        val acc = account("b", "Bonus", pct = 50, bonus = null, resetMs = nowMs + 86_400_000L, fetchedMs = nowMs - 60_000L)
+        val snapshot = QuotaSnapshotEntity(
+            id = "s-bonus",
+            accountId = "b",
+            weeklyFreePercent = 50,
+            bonusRemainingValue = 946.0,
+            bonusUnitLabel = "M tokens left",
+            bonusPercentRemaining = 95,
+            bonusLeftText = "946M tokens left",
+            bonusNeverExpires = true,
+            bonusStale = false,
+            resetAtUtcMs = nowMs + 86_400_000L,
+            sourceStatus = QuotaSourceStatus.FRESH,
+            attributionTier = QuotaAttributionTier.TIER_1_EXPLICIT,
+            capturedAtMs = nowMs - 60_000L,
+        )
+        val items = listOf(
+            QuotaAttributionItemEntity(
+                id = "i-free",
+                snapshotId = "s-bonus",
+                bucketKind = QuotaBucketKind.FREE_WEEKLY,
+                label = "Weekly free",
+                percentRemaining = 50,
+            ),
+            QuotaAttributionItemEntity(
+                id = "i-add",
+                snapshotId = "s-bonus",
+                bucketKind = QuotaBucketKind.ADDITIONAL,
+                label = "Additional tokens · Never expires",
+                remainingValue = 946.0,
+                unitLabel = "M tokens left",
+                percentRemaining = 95,
+            ),
+        )
+        val sheet = HubQuotaMapper.buildAttributionSheet(acc, snapshot, items, clock)
+        assertTrue(sheet.bonusText.contains("95%"))
+        assertTrue(sheet.bonusText.contains("946M tokens left"))
+        assertTrue(sheet.bonusText.contains("Never expires"))
+        val bonusItem = sheet.items.single { it.label.contains("Additional tokens") }
+        assertTrue(bonusItem.valueText.contains("95%"))
+        assertTrue(bonusItem.valueText.contains("946"))
+    }
+
+    @Test
+    fun staleCarriedBonusRemainsVisibleAndIsMarkedStale() {
+        val acc = account("s", "Stale", pct = 50, bonus = null, resetMs = nowMs + 86_400_000L, fetchedMs = nowMs - 60_000L)
+        val snapshot = QuotaSnapshotEntity(
+            id = "s-stale",
+            accountId = "s",
+            weeklyFreePercent = 50,
+            bonusRemainingValue = 946.0,
+            bonusRawText = "95% remaining · 946M tokens left · Never expires",
+            bonusStale = true,
+            resetAtUtcMs = nowMs + 86_400_000L,
+            sourceStatus = QuotaSourceStatus.FRESH,
+            attributionTier = QuotaAttributionTier.TIER_1_EXPLICIT,
+            capturedAtMs = nowMs - 60_000L,
+        )
+        val sheet = HubQuotaMapper.buildAttributionSheet(acc, snapshot, emptyList(), clock)
+        assertTrue(sheet.bonusText.contains("946M tokens left"))
+        assertTrue(sheet.bonusText.contains("stale"))
+    }
+
+    @Test
+    fun lastReadAndResetTimeUseDistinctTimestamps() {
+        val acc = account("t", "Times", pct = 52, resetMs = nowMs + 86_400_000L, fetchedMs = nowMs - 60_000L)
+        val sheet = HubQuotaMapper.buildAttributionSheet(acc, null, emptyList(), clock)
+        assertEquals("Jan 05, 11:59 UTC", sheet.lastSyncedText)
+        assertEquals("Jan 06, 12:00 UTC", sheet.resetUtcText)
+    }
 }

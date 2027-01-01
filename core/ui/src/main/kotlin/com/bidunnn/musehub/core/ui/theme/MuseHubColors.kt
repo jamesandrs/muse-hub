@@ -6,6 +6,19 @@ import androidx.compose.ui.graphics.Color
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK, OLED }
 
+fun ThemeMode.isDark(systemDark: Boolean): Boolean = when (this) {
+    ThemeMode.SYSTEM -> systemDark
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK, ThemeMode.OLED -> true
+}
+
+fun ThemeMode.appearanceLabel(): String = when (this) {
+    ThemeMode.SYSTEM -> "System default"
+    ThemeMode.LIGHT -> "Light"
+    ThemeMode.DARK -> "Dark"
+    ThemeMode.OLED -> "OLED"
+}
+
 @Immutable
 data class MuseHubColors(
     val isDark: Boolean,

@@ -1,7 +1,16 @@
 package com.bidunnn.musehub.feature.queue
 
+import com.bidunnn.musehub.core.automation.PendingApproval
 import com.bidunnn.musehub.core.database.ApprovalDecision
 import com.bidunnn.musehub.core.database.AuditEventEntity
+
+enum class ApprovalQuickActionKind { STANDARD, REVIEW_ONLY, HARD_BLOCKED }
+
+fun quickActionKind(item: PendingApproval): ApprovalQuickActionKind = when {
+    item.isHardBlocked -> ApprovalQuickActionKind.HARD_BLOCKED
+    !item.allowQuickActions -> ApprovalQuickActionKind.REVIEW_ONLY
+    else -> ApprovalQuickActionKind.STANDARD
+}
 
 enum class ActivityFilter(val label: String) {
     ALL("All"),

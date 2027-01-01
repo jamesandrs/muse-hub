@@ -3,6 +3,8 @@ package com.bidunnn.musehub.feature.hub
 import com.bidunnn.musehub.core.common.quota.HandoffCandidate
 import com.bidunnn.musehub.core.common.quota.QuotaAccountCandidate
 import com.bidunnn.musehub.core.common.quota.QuotaAttributionTier
+import com.bidunnn.musehub.core.common.quota.QuotaBonusFormatter
+import com.bidunnn.musehub.core.common.quota.QuotaBucketKind
 import com.bidunnn.musehub.core.common.quota.QuotaHandoffAdvisor
 import com.bidunnn.musehub.core.common.quota.QuotaHealth
 import com.bidunnn.musehub.core.common.quota.QuotaRolloverEvaluator
@@ -43,7 +45,10 @@ object HubQuotaMapper {
 
         accounts.forEach { acc ->
             val snap = snapshotsByAccount[acc.id]
-            val pct = snap?.weeklyFreePercent ?: acc.quotaWeeklyPercent
+            val freeItemPct = snap?.id?.let { id ->
+                itemsBySnapshot[id]?.firstOrNull { it.bucketKind == QuotaBucketKind.FREE_WEEKLY }?.percentRemaining
+            }
+            val pct = snap?.weeklyFreePercent ?: acc.quotaWeeklyPercent ?: freeItemPct
             val resetMs = snap?.resetAtUtcMs ?: acc.quotaResetAtUtcMs
             val fetchedMs = snap?.capturedAtMs ?: acc.quotaFetchedAtMs
             val evaluated = evaluator.evaluate(pct, resetMs, fetchedMs)
@@ -87,7 +92,8 @@ object HubQuotaMapper {
     ): QuotaAttributionSheetUi {
         val evaluator = QuotaRolloverEvaluator(clock)
         val formatter = ResetCountdownFormatter(clock)
-        val pct = snapshot?.weeklyFreePercent ?: account.quotaWeeklyPercent
+        val freeWeeklyItemPct = items.firstOrNull { it.bucketKind == QuotaBucketKind.FREE_WEEKLY }?.percentRemaining
+        val pct = snapshot?.weeklyFreePercent ?: account.quotaWeeklyPercent ?: freeWeeklyItemPct
         val resetMs = snapshot?.resetAtUtcMs ?: account.quotaResetAtUtcMs
         val fetchedMs = snapshot?.capturedAtMs ?: account.quotaFetchedAtMs
         val evaluated = evaluator.evaluate(pct, resetMs, fetchedMs)
@@ -104,11 +110,22 @@ object HubQuotaMapper {
             QuotaAttributionTier.TIER_3_UNAVAILABLE, null -> "Unavailable (—)"
         }
         val uiItems = items.map { item ->
+            val unitLabel = item.unitLabel
             val valueText = when {
                 item.isEstimated && item.remainingValue != null -> {
                     val delta = item.remainingValue!!.toInt()
                     val sign = if (delta >= 0) "-" else "+"
                     "$sign${kotlin.math.abs(delta)}% since last read"
+                }
+                unitLabel != null && unitLabel.contains("tokens", ignoreCase = true) &&
+                    unitLabel.contains("left", ignoreCase = true) -> {
+                    val pct = item.percentRemaining?.let { "$it% · " }.orEmpty()
+                    val tokenText = if (item.remainingValue != null && unitLabel.none { it.isDigit() }) {
+                        "${formatNumeric(item.remainingValue!!)} $unitLabel"
+                    } else {
+                        unitLabel
+                    }
+                    "$pct$tokenText"
                 }
                 item.remainingValue != null -> {
                     val rem = formatNumeric(item.remainingValue!!)
@@ -135,6 +152,7 @@ object HubQuotaMapper {
             sourceStatusLabel = sourceLabel,
             attributionTierLabel = tierLabel,
             bonusText = formatBonus(snapshot, account),
+            bonusStale = snapshot?.bonusStale == true,
             lastSyncedText = formatLastRead(fetchedMs),
             resetCountdownText = formatter.format(resetMs),
             resetUtcText = formatter.formatUtcDateTime(resetMs),
@@ -145,10 +163,15 @@ object HubQuotaMapper {
     private fun formatBonus(snapshot: QuotaSnapshotEntity?, account: AccountEntity): String {
         val raw = snapshot?.bonusRawText?.takeIf { it.isNotBlank() }
             ?: account.quotaBonusText?.takeIf { it.isNotBlank() }
-        if (raw != null) return raw
-        val value = snapshot?.bonusRemainingValue ?: return "—"
-        val unit = snapshot.bonusUnitLabel?.takeIf { it.isNotBlank() }
-        return listOfNotNull(formatNumeric(value), unit).joinToString(" ")
+        return QuotaBonusFormatter.display(
+            raw = raw,
+            percentRemaining = snapshot?.bonusPercentRemaining,
+            leftText = snapshot?.bonusLeftText,
+            remainingValue = snapshot?.bonusRemainingValue,
+            unitLabel = snapshot?.bonusUnitLabel,
+            neverExpires = snapshot?.bonusNeverExpires == true,
+            stale = snapshot?.bonusStale == true,
+        ) ?: "—"
     }
 
     private fun formatLastRead(fetchedMs: Long?): String {

@@ -25,8 +25,11 @@ import com.bidunnn.musehub.core.ui.feedback.ToastManager
 import com.bidunnn.musehub.core.ui.feedback.ToastSeverity
 import com.bidunnn.musehub.core.webviewengine.LinkTarget
 import com.bidunnn.musehub.core.webviewengine.SessionCookieImportParser
-import com.bidunnn.musehub.core.webviewengine.WebDiagEvent
+import com.bidunnn.musehub.core.webviewengine.WebDiagEnvSnapshot
+import com.bidunnn.musehub.core.webviewengine.WebDiagEvents
 import com.bidunnn.musehub.core.webviewengine.WebDiagnosticsStore
+import com.bidunnn.musehub.core.webviewengine.WebDiagEvent
+import com.bidunnn.musehub.core.webviewengine.WebDiagReportFormatter
 import com.bidunnn.musehub.core.webviewengine.WebViewPool
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -82,6 +85,9 @@ class WorkspaceViewModel @Inject constructor(
     private val _externalPrompt = MutableStateFlow<ExternalLinkPrompt?>(null)
     val externalPrompt: StateFlow<ExternalLinkPrompt?> = _externalPrompt.asStateFlow()
 
+    private val _viewEpoch = MutableStateFlow(0)
+    val viewEpoch: StateFlow<Int> = _viewEpoch.asStateFlow()
+
     init {
         webViewPool.shouldBlockEgress = { id ->
             tunnelManager.stateFor(id).blocksWebViewEgress
@@ -106,9 +112,6 @@ class WorkspaceViewModel @Inject constructor(
                 }
             }
         }
-        webViewPool.onAvatar = { id, dataUrl ->
-            viewModelScope.launch { accountDao.updateAvatar(id, dataUrl) }
-        }
         webViewPool.onExternalUrl = { _, target, url ->
             _externalPrompt.value = ExternalLinkPrompt(url = url, isGoogleSso = target == LinkTarget.GOOGLE_SSO)
         }
@@ -117,6 +120,10 @@ class WorkspaceViewModel @Inject constructor(
         }
         webViewPool.onDownloadComplete = { _, rec -> toastManager.show("Saved ${rec.filename}", ToastSeverity.SUCCESS) }
         webViewPool.onDownloadError = { _, msg -> toastManager.show(msg, ToastSeverity.ERROR) }
+        webViewPool.onRendererGone = { id ->
+            toastManager.show("WebView renderer stopped — tap Reload", ToastSeverity.ERROR)
+            if (webViewPool.isWarm(id)) Unit else _viewEpoch.value = _viewEpoch.value + 1
+        }
         viewModelScope.launch {
             tunnelManager.states.collect { states ->
                 states.forEach { (id, state) ->
@@ -137,8 +144,48 @@ class WorkspaceViewModel @Inject constructor(
     }
 
     fun setDarkMode(accountId: String, isDark: Boolean) { webViewPool.setDarkMode(accountId, isDark) }
-    fun clearDiagnostics(accountId: String) { diagnosticsStore.clear(accountId) }
-    fun reload(accountId: String) { webViewPool.reload(accountId) }
+    fun onThemeChanged() { _viewEpoch.value = _viewEpoch.value + 1 }
+    fun resyncAvatar(accountId: String) {
+        val scheduled = webViewPool.resyncAvatar(accountId)
+        if (scheduled) {
+            toastManager.show("Re-syncing avatar…", ToastSeverity.INFO)
+        } else {
+            toastManager.show("Account is not warm — open chat first", ToastSeverity.WARNING)
+        }
+    }
+    fun clearDiagnostics(accountId: String) {
+        diagnosticsStore.clear(accountId)
+        diagnosticsStore.clear(WebDiagnosticsStore.PROXY_OVERRIDE_KEY)
+    }
+    fun reload(accountId: String) {
+        if (webViewPool.isWarm(accountId)) webViewPool.reload(accountId)
+        else _viewEpoch.value = _viewEpoch.value + 1
+    }
+
+    fun diagnosticEnv(account: AccountEntity): WebDiagEnvSnapshot {
+        val state = tunnelManager.stateFor(account.id)
+        val transport = when (state) {
+            is TunnelState.VerifiedConnected -> "tunnel_verified"
+            TunnelState.Connecting, TunnelState.Verifying -> "tunnel_pending"
+            is TunnelState.FailedBlocked -> "fail_closed"
+            TunnelState.Idle -> "idle_or_direct"
+        }
+        val verified = state as? TunnelState.VerifiedConnected
+        return webViewPool.environmentSnapshot(
+            accountId = account.id,
+            transportKind = transport,
+            verifiedLoc = verified?.trace?.countryCode,
+            rttMs = verified?.rttMs,
+            failClosedBlocked = state.blocksWebViewEgress,
+            spoofPresetId = account.regionPresetId,
+        )
+    }
+
+    fun diagnosticReport(account: AccountEntity): String =
+        WebDiagReportFormatter.format(
+            WebDiagEvents.forAccount(account.id, diagnosticsStore.events.value),
+            diagnosticEnv(account),
+        )
     fun goHome(accountId: String) { webViewPool.clearSnapshotAndGoHome(accountId) }
     fun park(accountId: String) { webViewPool.park(accountId) }
     fun sleep(accountId: String) { webViewPool.sleep(accountId); viewModelScope.launch { accountDao.setSleeping(accountId, true) } }

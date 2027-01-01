@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -45,8 +46,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -79,7 +83,9 @@ import com.bidunnn.musehub.core.ui.components.QuotaRingAvatar
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
 import com.bidunnn.musehub.core.webviewengine.IsolationModeGuard
+import com.bidunnn.musehub.core.webviewengine.WebDiagEnvSnapshot
 import com.bidunnn.musehub.core.webviewengine.WebDiagEvent
+import com.bidunnn.musehub.core.webviewengine.WebDiagEvents
 
 private val WorkspacePalette = listOf(
     Color(0xFF3E5C52), Color(0xFF2E547A), Color(0xFF6B5344),
@@ -97,6 +103,7 @@ fun WorkspaceRoute(
     viewModel: WorkspaceViewModel = hiltViewModel(),
 ) {
     val colors = MuseHubTheme.colors
+    val isDark = colors.isDark
     val context = LocalContext.current
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val accountsLoaded by viewModel.accountsLoaded.collectAsStateWithLifecycle()
@@ -108,18 +115,53 @@ fun WorkspaceRoute(
     val errorMap by viewModel.pageErrors.collectAsStateWithLifecycle()
     val currentUrlMap by viewModel.currentUrls.collectAsStateWithLifecycle()
     val externalPrompt by viewModel.externalPrompt.collectAsStateWithLifecycle()
+    val viewEpoch by viewModel.viewEpoch.collectAsStateWithLifecycle()
 
     val account = accounts.firstOrNull { it.id == accountId }
-    val tunnelState = tunnelStates[accountId]
+    val tunnelState = workspaceTunnelState(accountId, tunnelStates)
     val progress = progressMap[accountId] ?: 100
     val pageError = errorMap[accountId]
     val currentHost = currentUrlMap[accountId]?.removePrefix("https://")?.substringBefore("/").orEmpty()
 
-    var showQuickSheet by remember { mutableStateOf(false) }
-    var showDiagSheet by remember { mutableStateOf(false) }
+    var quickSheetUi by remember { mutableStateOf(QuickSheetUiState()) }
     var showDownloadsSheet by remember { mutableStateOf(false) }
-    var showImportSession by remember { mutableStateOf(false) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    val quickSheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = QuickAccountSheetPolicy.modalConfig.skipPartiallyExpanded,
+    )
+    val diagSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var appliedDark by remember(accountId) { mutableStateOf(isDark) }
+    LaunchedEffect(accountId, isDark) {
+        if (appliedDark != isDark) {
+            appliedDark = isDark
+            viewModel.onThemeChanged()
+        }
+    }
+
+    fun handleQuickSheetIntent(intent: QuickSheetIntent) {
+        val reduction = QuickAccountSheetPolicy.reduce(quickSheetUi, intent)
+        quickSheetUi = reduction.state
+        when (val effect = reduction.effect) {
+            null -> Unit
+            QuickSheetEffect.OpenImportSession, QuickSheetEffect.OpenDiagnostics -> Unit
+            is QuickSheetEffect.SwitchAccount -> {
+                val current = account ?: return
+                if (effect.accountId != current.id) {
+                    viewModel.park(current.id)
+                    onSwitchAccount(effect.accountId)
+                }
+            }
+            QuickSheetEffect.ReloadPage -> account?.let { viewModel.reload(it.id) }
+            QuickSheetEffect.GoHome -> account?.let { viewModel.goHome(it.id) }
+            QuickSheetEffect.ResyncAvatar -> account?.let { viewModel.resyncAvatar(it.id) }
+            QuickSheetEffect.OpenSpoof -> account?.let { onOpenSpoof(it.id) }
+            QuickSheetEffect.OpenNetwork -> onOpenNetwork()
+            QuickSheetEffect.KeepWarmHome -> account?.let { viewModel.park(it.id); onBackHome() }
+            QuickSheetEffect.SleepAndClose -> account?.let { viewModel.sleep(it.id); onBackHome() }
+            is QuickSheetEffect.SetAutoApprove -> account?.let { viewModel.setAutoApproveLevel(it, effect.level) }
+            is QuickSheetEffect.SetWatched -> account?.let { viewModel.setWatched(it, effect.watched) }
+        }
+    }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val cb = pendingFileCallback
@@ -161,9 +203,9 @@ fun WorkspaceRoute(
             Box(Modifier.size(48.dp).clip(CircleShape).clickable { viewModel.park(accountId); onBackHome() }, contentAlignment = Alignment.Center) {
                 Text("<-", style = MuseHubTextStyles.RowTitle, color = colors.textPrimary)
             }
-            Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable { showQuickSheet = true }.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable { handleQuickSheetIntent(QuickSheetIntent.OpenSheet) }.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (account != null) {
-                    QuotaRingAvatar(account.displayName, account.quotaWeeklyPercent, account.isSleeping, WorkspacePalette[Math.floorMod(account.sortOrder, WorkspacePalette.size)], size = 30.dp, avatarUri = account.avatarUri)
+                    QuotaRingAvatar(account.displayName, account.quotaWeeklyPercent, account.isSleeping, WorkspacePalette[Math.floorMod(account.sortOrder, WorkspacePalette.size)], size = 30.dp, avatarUri = account.avatarUri, avatarLocalPath = account.avatarLocalPath, avatarCacheKey = account.avatarFetchedAtMs?.toString())
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(account.displayName, style = MuseHubTextStyles.RowTitle, color = colors.textPrimary, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
@@ -213,7 +255,7 @@ fun WorkspaceRoute(
         }
 
         when {
-            tunnelState is TunnelState.FailedBlocked -> FailClosedShield(
+            tunnelState != null && tunnelState.blocksWebViewEgress -> FailClosedShield(
                 state = tunnelState,
                 onRetryTunnel = { account?.let(viewModel::retryTunnel) },
                 onOpenNetwork = onOpenNetwork,
@@ -231,8 +273,7 @@ fun WorkspaceRoute(
             !IsolationModeGuard.canOpenInSharedPool(account.isolationMode) -> WorkspaceMessageCard("Dedicated slot pending M3", IsolationModeGuard.blockedMessage(account.displayName))
             else -> {
                 val canvasInt = colors.bgCanvas.toArgb()
-                val isDark = colors.isDark
-                key(account.id) {
+                key(account.id, viewEpoch) {
                     AndroidView(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         factory = { ctx ->
@@ -250,13 +291,13 @@ fun WorkspaceRoute(
         }
     }
 
-    if (showImportSession && account != null) {
+    if (quickSheetUi.importDialogVisible && account != null) {
         var jsonInput by remember { mutableStateOf("") }
         val jsonPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) { showImportSession = false; viewModel.importSessionFromUri(account, uri) }
+            if (uri != null) { handleQuickSheetIntent(QuickSheetIntent.DismissImportSession); viewModel.importSessionFromUri(account, uri) }
         }
         AlertDialog(
-            onDismissRequest = { showImportSession = false },
+            onDismissRequest = { handleQuickSheetIntent(QuickSheetIntent.DismissImportSession) },
             containerColor = colors.bgSurface,
             title = { Text("Import session", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary) },
             text = {
@@ -266,43 +307,52 @@ fun WorkspaceRoute(
                     TextButton(onClick = { jsonPicker.launch(arrayOf("application/json", "text/*", "*/*")) }) { Text("Pick .json file instead", color = colors.statusOk) }
                 }
             },
-            confirmButton = { TextButton(onClick = { showImportSession = false; viewModel.importSessionJson(account, jsonInput) }, enabled = jsonInput.isNotBlank()) { Text("Import & reload", color = colors.textPrimary) } },
-            dismissButton = { TextButton(onClick = { showImportSession = false }) { Text("Cancel", color = colors.textSecondary) } },
+            confirmButton = { TextButton(onClick = { handleQuickSheetIntent(QuickSheetIntent.DismissImportSession); viewModel.importSessionJson(account, jsonInput) }, enabled = jsonInput.isNotBlank()) { Text("Import & reload", color = colors.textPrimary) } },
+            dismissButton = { TextButton(onClick = { handleQuickSheetIntent(QuickSheetIntent.DismissImportSession) }) { Text("Cancel", color = colors.textSecondary) } },
         )
     }
 
-    if (showQuickSheet && account != null) {
-        ModalBottomSheet(onDismissRequest = { showQuickSheet = false }, containerColor = colors.bgSurface) {
+    if (quickSheetUi.sheetVisible && account != null) {
+        ModalBottomSheet(
+            onDismissRequest = { handleQuickSheetIntent(QuickSheetIntent.DismissSheet) },
+            containerColor = colors.bgSurface,
+            sheetState = quickSheetState,
+            sheetGesturesEnabled = QuickAccountSheetPolicy.modalConfig.sheetGesturesEnabled,
+        ) {
             QuickAccountSheetContent(
                 current = account,
                 accounts = accounts,
                 warmIds = warmIds,
-                onSwitch = { nextId -> showQuickSheet = false; if (nextId != account.id) { viewModel.park(account.id); onSwitchAccount(nextId) } },
-                onSleepAndClose = { showQuickSheet = false; viewModel.sleep(account.id); onBackHome() },
-                onKeepWarmHome = { showQuickSheet = false; viewModel.park(account.id); onBackHome() },
-                onOpenSpoof = { showQuickSheet = false; onOpenSpoof(account.id) },
-                onOpenNetwork = { showQuickSheet = false; onOpenNetwork() },
-                onReload = { showQuickSheet = false; viewModel.reload(account.id) },
-                onGoHome = { showQuickSheet = false; viewModel.goHome(account.id) },
-                onImportSession = { showQuickSheet = false; showImportSession = true },
-                onLevelChange = { lvl -> viewModel.setAutoApproveLevel(account, lvl) },
-                onWatchChange = { w -> viewModel.setWatched(account, w) },
-                onDiagnostics = { showQuickSheet = false; showDiagSheet = true },
+                onSwitch = { nextId -> handleQuickSheetIntent(QuickSheetIntent.SwitchAccount(nextId)) },
+                onSleepAndClose = { handleQuickSheetIntent(QuickSheetIntent.SleepAndClose) },
+                onKeepWarmHome = { handleQuickSheetIntent(QuickSheetIntent.KeepWarmHome) },
+                onOpenSpoof = { handleQuickSheetIntent(QuickSheetIntent.OpenSpoof) },
+                onOpenNetwork = { handleQuickSheetIntent(QuickSheetIntent.OpenNetwork) },
+                onReload = { handleQuickSheetIntent(QuickSheetIntent.ReloadPage) },
+                onGoHome = { handleQuickSheetIntent(QuickSheetIntent.GoHome) },
+                onImportSession = { handleQuickSheetIntent(QuickSheetIntent.ImportSession) },
+                onLevelChange = { lvl -> handleQuickSheetIntent(QuickSheetIntent.SetAutoApprove(lvl)) },
+                onWatchChange = { w -> handleQuickSheetIntent(QuickSheetIntent.SetWatched(w)) },
+                onResyncAvatar = { handleQuickSheetIntent(QuickSheetIntent.ResyncAvatar) },
+                onDiagnostics = { handleQuickSheetIntent(QuickSheetIntent.OpenDiagnostics) },
             )
         }
     }
 
-    if (showDiagSheet && account != null) {
+    if (quickSheetUi.diagnosticsVisible && account != null) {
         val diagEvents by viewModel.diagnostics.collectAsStateWithLifecycle()
         ModalBottomSheet(
-            onDismissRequest = { showDiagSheet = false },
+            onDismissRequest = { handleQuickSheetIntent(QuickSheetIntent.DismissDiagnostics) },
             containerColor = colors.bgSurface,
             shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+            sheetState = diagSheetState,
+            sheetGesturesEnabled = false,
         ) {
             WebDiagSheetContent(
                 accountName = account.displayName,
-                events = diagEvents[account.id].orEmpty(),
-                onCopy = { copyDiagLog(context, diagEvents[account.id].orEmpty()) },
+                events = WebDiagEvents.forAccount(account.id, diagEvents),
+                env = viewModel.diagnosticEnv(account),
+                onCopy = { copyDiagLog(context, viewModel.diagnosticReport(account)) },
                 onClear = { viewModel.clearDiagnostics(account.id) },
             )
         }
@@ -355,6 +405,7 @@ private fun QuickAccountSheetContent(
     onImportSession: () -> Unit,
     onLevelChange: (AutoApproveLevel) -> Unit,
     onWatchChange: (Boolean) -> Unit,
+    onResyncAvatar: () -> Unit,
     onDiagnostics: () -> Unit,
 ) {
     val colors = MuseHubTheme.colors
@@ -364,9 +415,25 @@ private fun QuickAccountSheetContent(
             accounts.forEach { acc ->
                 val isCurrent = acc.id == current.id
                 val isWarm = acc.id in warmIds
-                Column(Modifier.clickable { onSwitch(acc.id) }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    QuotaRingAvatar(acc.displayName, acc.quotaWeeklyPercent, acc.isSleeping && !isWarm, WorkspacePalette[Math.floorMod(acc.sortOrder, WorkspacePalette.size)], size = 42.dp, avatarUri = acc.avatarUri)
-                    Text(acc.displayName.take(8), style = if (isCurrent) MuseHubTextStyles.Control else MuseHubTextStyles.Meta, color = if (isCurrent) colors.textPrimary else colors.textSecondary)
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 56.dp, max = 84.dp)
+                        .heightIn(min = 48.dp)
+                        .clickable { onSwitch(acc.id) }
+                        .padding(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    QuotaRingAvatar(acc.displayName, acc.quotaWeeklyPercent, acc.isSleeping && !isWarm, WorkspacePalette[Math.floorMod(acc.sortOrder, WorkspacePalette.size)], size = 42.dp, avatarUri = acc.avatarUri, avatarLocalPath = acc.avatarLocalPath, avatarCacheKey = acc.avatarFetchedAtMs?.toString())
+                    Text(
+                        text = QuickAccountSheetPolicy.warmChipLabel(acc.displayName),
+                        style = if (isCurrent) MuseHubTextStyles.Control else MuseHubTextStyles.Meta,
+                        color = if (isCurrent) colors.textPrimary else colors.textSecondary,
+                        maxLines = QuickAccountSheetPolicy.WARM_LABEL_MAX_LINES,
+                        overflow = QuickAccountSheetPolicy.WARM_LABEL_OVERFLOW,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }
@@ -380,7 +447,7 @@ private fun QuickAccountSheetContent(
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.bgWell).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf(AutoApproveLevel.L0_OFF to "Off", AutoApproveLevel.L1_WATCH to "Watch", AutoApproveLevel.L2_TRUST to "Trust", AutoApproveLevel.L3_AUTO to "Auto").forEach { (lvl, lbl) ->
                 val sel = current.autoApproveLevel == lvl
-                Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(8.dp)).background(if (sel) colors.ctaContainer else colors.bgWell).clickable { onLevelChange(lvl) }, contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).background(if (sel) colors.ctaContainer else colors.bgWell).clickable { onLevelChange(lvl) }, contentAlignment = Alignment.Center) {
                     Text(lbl, style = MuseHubTextStyles.Control, color = if (sel) colors.ctaOnContainer else colors.textSecondary)
                 }
             }
@@ -396,6 +463,7 @@ private fun QuickAccountSheetContent(
         SheetRow("Reload page", onClick = onReload)
         SheetRow("Reset blank & go to muse.ai", onClick = onGoHome)
         SheetRow("Import session (JSON)", color = colors.statusOk, onClick = onImportSession)
+        SheetRow("Re-sync avatar", onClick = onResyncAvatar)
         SheetRow("Region & device spoof", onClick = onOpenSpoof)
         SheetRow("Network & WARP / proxy", onClick = onOpenNetwork)
         SheetRow("WebView diagnostics", onClick = onDiagnostics)
@@ -407,7 +475,10 @@ private fun QuickAccountSheetContent(
 
 @Composable
 private fun SheetRow(label: String, color: Color = MuseHubTheme.colors.textPrimary, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(label, style = MuseHubTextStyles.RowTitle, color = color)
     }
 }
@@ -435,14 +506,26 @@ private fun DownloadsSheetContent(downloads: List<DownloadRecordEntity>, onOpen:
 }
 
 @Composable
-private fun WebDiagSheetContent(accountName: String, events: List<WebDiagEvent>, onCopy: () -> Unit, onClear: () -> Unit) {
+private fun WebDiagSheetContent(
+    accountName: String,
+    events: List<WebDiagEvent>,
+    env: com.bidunnn.musehub.core.webviewengine.WebDiagEnvSnapshot,
+    onCopy: () -> Unit,
+    onClear: () -> Unit,
+) {
     val colors = MuseHubTheme.colors
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("WebView diagnostics", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary)
         Text("$accountName · redacted · last 50 events", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.bgWell).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Environment", style = MuseHubTextStyles.Control, color = colors.textPrimary)
+            Text("WebView ${env.webViewPackage} ${env.webViewVersion} · UA ${env.uaSummary}", style = MuseHubTextStyles.MonoData, color = colors.textSecondary, maxLines = 2)
+            Text("transport ${env.transportKind} · loc ${env.verifiedLoc ?: "—"} · rtt ${env.rttMs?.let { "$it ms" } ?: "—"} · blocked ${env.failClosedBlocked}", style = MuseHubTextStyles.Meta, color = colors.textSecondary, maxLines = 2)
+            Text("slot ${env.processSlot} · sw ${env.serviceWorkerState} · webrtc ${env.webRtcShieldMode} · preset ${env.spoofPresetId} · block ${env.activeBlockRule ?: "—"}", style = MuseHubTextStyles.Meta, color = colors.textSecondary, maxLines = 2)
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).background(colors.bgWell).clickable(onClick = onCopy), contentAlignment = Alignment.Center) {
-                Text("Copy redacted log", style = MuseHubTextStyles.Control, color = colors.textPrimary)
+                Text("Copy redacted diagnostic report", style = MuseHubTextStyles.Control, color = colors.textPrimary)
             }
             Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).background(colors.bgWell).clickable(onClick = onClear), contentAlignment = Alignment.Center) {
                 Text("Clear", style = MuseHubTextStyles.Control, color = colors.textPrimary)
@@ -453,14 +536,28 @@ private fun WebDiagSheetContent(accountName: String, events: List<WebDiagEvent>,
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 events.forEach { e ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = "${e.kind.name} ${e.host} ${e.detail}" },
-                        verticalAlignment = Alignment.CenterVertically,
+                    val structured = listOfNotNull(
+                        e.callbackSource.takeIf { it.isNotBlank() }?.let { "cb=$it" },
+                        e.errorSymbol?.let { "sym=$it" },
+                        e.errorCode?.let { "code=$it" },
+                        e.httpMethod?.let { "method=$it" },
+                        e.isForMainFrame?.let { "main=$it" },
+                        e.resourceType?.let { "res=$it" },
+                        e.redactedUrl?.takeIf { it != "unknown" }?.let { "url=$it" },
+                        e.lineNumber?.takeIf { it > 0 }?.let { "line=$it" },
+                    ).joinToString(" ")
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 4.dp).semantics { contentDescription = "${e.kind.name} ${e.host} ${e.detail}" },
                     ) {
-                        Text("${diagTime(e.atMs)} · ${e.kind.name} · ", style = MuseHubTextStyles.Control, color = colors.textPrimary)
-                        Text(e.host, style = MuseHubTextStyles.MonoData, color = colors.textSecondary, maxLines = 1)
-                        Text(" · ", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
-                        Text(e.detail, style = MuseHubTextStyles.MonoData, color = colors.textSecondary, maxLines = 2)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${diagTime(e.atMs)} · ${e.kind.name} · ", style = MuseHubTextStyles.Control, color = colors.textPrimary)
+                            Text(e.host, style = MuseHubTextStyles.MonoData, color = colors.textSecondary, maxLines = 1)
+                            Text(" · ", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+                            Text(e.detail, style = MuseHubTextStyles.MonoData, color = colors.textSecondary, maxLines = 2)
+                        }
+                        if (structured.isNotBlank()) {
+                            Text(structured, style = MuseHubTextStyles.Meta, color = colors.textTertiary, maxLines = 3)
+                        }
                     }
                 }
             }
@@ -472,10 +569,7 @@ private fun WebDiagSheetContent(accountName: String, events: List<WebDiagEvent>,
 private fun diagTime(atMs: Long): String =
     DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(atMs))
 
-private fun copyDiagLog(context: Context, events: List<WebDiagEvent>) {
-    val lines = events.map { e ->
-        "${Instant.ofEpochMilli(e.atMs)} ${e.kind.name} ${e.host} ${e.detail}"
-    }
+private fun copyDiagLog(context: Context, report: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    cm.setPrimaryClip(ClipData.newPlainText("webview-diag", lines.joinToString("\n")))
+    cm.setPrimaryClip(ClipData.newPlainText("webview-diag", report))
 }

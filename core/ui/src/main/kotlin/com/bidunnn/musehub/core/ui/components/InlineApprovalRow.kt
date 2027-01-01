@@ -29,6 +29,12 @@ sealed interface ApprovalRowAction {
         val onDeny: () -> Unit,
     ) : ApprovalRowAction
 
+    data class ReviewOnly(
+        val openLabel: String,
+        val onOpenChat: () -> Unit,
+        val onDeny: () -> Unit,
+    ) : ApprovalRowAction
+
     data class HardBlocked(
         val openLabel: String,
         val onOpenChat: () -> Unit,
@@ -42,6 +48,7 @@ fun InlineApprovalRow(
     subtitle: String,
     action: ApprovalRowAction,
     modifier: Modifier = Modifier,
+    inFlight: Boolean = false,
 ) {
     val colors = MuseHubTheme.colors
     val isBlocked = action is ApprovalRowAction.HardBlocked
@@ -66,24 +73,34 @@ fun InlineApprovalRow(
         ) {
             when (action) {
                 is ApprovalRowAction.Standard -> {
-                    PillButton("Allow", colors.ctaContainer, colors.ctaOnContainer, action.onAllow)
-                    PillButton("Always", colors.bgWell, colors.textPrimary, action.onAlwaysAllow)
+                    PillButton(if (inFlight) "…" else "Allow", colors.ctaContainer, colors.ctaOnContainer, enabled = !inFlight, onClick = action.onAllow)
+                    PillButton("Always", colors.bgWell, colors.textPrimary, enabled = !inFlight, onClick = action.onAlwaysAllow)
                     Spacer(Modifier.weight(1f))
                     Text(
                         text = "Deny",
                         style = MuseHubTextStyles.Control,
                         color = colors.statusDanger,
-                        modifier = Modifier.clickable(onClick = action.onDeny).padding(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.clickable(enabled = !inFlight, onClick = action.onDeny).padding(horizontal = 8.dp, vertical = 10.dp),
+                    )
+                }
+                is ApprovalRowAction.ReviewOnly -> {
+                    PillButton(action.openLabel, colors.bgWell, colors.textPrimary, enabled = !inFlight, onClick = action.onOpenChat)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "Deny",
+                        style = MuseHubTextStyles.Control,
+                        color = colors.statusDanger,
+                        modifier = Modifier.clickable(enabled = !inFlight, onClick = action.onDeny).padding(horizontal = 8.dp, vertical = 10.dp),
                     )
                 }
                 is ApprovalRowAction.HardBlocked -> {
-                    PillButton(action.openLabel, colors.bgWell, colors.textPrimary, action.onOpenChat)
+                    PillButton(action.openLabel, colors.bgWell, colors.textPrimary, enabled = !inFlight, onClick = action.onOpenChat)
                     Spacer(Modifier.weight(1f))
                     Text(
                         text = "Deny",
                         style = MuseHubTextStyles.Control,
                         color = colors.statusDanger,
-                        modifier = Modifier.clickable(onClick = action.onDeny).padding(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.clickable(enabled = !inFlight, onClick = action.onDeny).padding(horizontal = 8.dp, vertical = 10.dp),
                     )
                 }
             }
@@ -92,13 +109,13 @@ fun InlineApprovalRow(
 }
 
 @Composable
-private fun PillButton(label: String, bg: Color, fg: Color, onClick: () -> Unit) {
+private fun PillButton(label: String, bg: Color, fg: Color, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .height(36.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {

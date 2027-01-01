@@ -80,4 +80,14 @@ class SpoofScriptBuilderTest {
         assertTrue(js.contains("Pixel 9 Pro"))
         assertTrue(js.contains("138.0.0.0"))
     }
+
+    @Test fun desktopPresetDerivesCoherentUserAgentDataWithoutPixelModel() {
+        val cfg = SpoofConfig.forRegion(jp, DevicePresetKind.DESKTOP_CHROME)
+        val js = SpoofScriptBuilder.build(cfg, jp, sessionSeed = 7L)
+        assertTrue(js.contains("mobile:false"))
+        assertTrue(js.contains("platform:\"Linux\""))
+        assertFalse(js.contains("Pixel 9 Pro"))
+        assertTrue(js.contains("\"x86\""))
+        assertTrue(js.contains("\"138\""))
+    }
 }

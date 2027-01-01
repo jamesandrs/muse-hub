@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bidunnn.musehub.core.common.quota.QuotaAttributionTier
+import com.bidunnn.musehub.core.common.quota.QuotaBonusFormatter
+import com.bidunnn.musehub.core.common.quota.QuotaBucketKind
 import com.bidunnn.musehub.core.common.quota.QuotaHealth
 import com.bidunnn.musehub.core.common.quota.QuotaRolloverEvaluator
 import com.bidunnn.musehub.core.common.quota.QuotaSourceStatus
@@ -50,6 +52,7 @@ import com.bidunnn.musehub.core.ui.components.QuotaAttributionSheetUi
 import com.bidunnn.musehub.core.ui.components.rememberQuotaClockMs
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
+import com.bidunnn.musehub.core.webviewengine.inlineSheetStatus
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -73,6 +76,7 @@ fun DownloadsStatsRoute(
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val snapshots by viewModel.quotaSnapshotsByAccount.collectAsStateWithLifecycle()
     var attributionAccountId by remember { mutableStateOf<String?>(null) }
+    var quotaRefreshNotice by remember { mutableStateOf<String?>(null) }
 
     val resetTimestamps = remember(accounts, snapshots) {
         accounts.map { acc -> snapshots[acc.id]?.resetAtUtcMs ?: acc.quotaResetAtUtcMs }
@@ -244,8 +248,11 @@ fun DownloadsStatsRoute(
             val items by itemsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
             QuotaAttributionSheet(
                 ui = buildMoreAttributionSheet(acc, snap, items, evaluator, countdownFormatter),
-                onDismiss = { attributionAccountId = null },
-                refreshUnavailableNote = "Open this account in Hub to trigger a live passive refresh.",
+                onDismiss = { attributionAccountId = null; quotaRefreshNotice = null },
+                onRefreshClick = {
+                    quotaRefreshNotice = viewModel.refreshQuota(acc).inlineSheetStatus(acc.displayName)
+                },
+                statusMessage = quotaRefreshNotice,
             )
         }
     }
@@ -258,7 +265,8 @@ private fun buildMoreAttributionSheet(
     evaluator: QuotaRolloverEvaluator,
     formatter: ResetCountdownFormatter,
 ): QuotaAttributionSheetUi {
-    val pct = snapshot?.weeklyFreePercent ?: account.quotaWeeklyPercent
+    val freeWeeklyItemPct = items.firstOrNull { it.bucketKind == QuotaBucketKind.FREE_WEEKLY }?.percentRemaining
+    val pct = snapshot?.weeklyFreePercent ?: account.quotaWeeklyPercent ?: freeWeeklyItemPct
     val resetMs = snapshot?.resetAtUtcMs ?: account.quotaResetAtUtcMs
     val fetchedMs = snapshot?.capturedAtMs ?: account.quotaFetchedAtMs
     val evaluated = evaluator.evaluate(pct, resetMs, fetchedMs)
@@ -273,18 +281,33 @@ private fun buildMoreAttributionSheet(
         QuotaAttributionTier.TIER_2_ESTIMATED_DELTA -> "Estimated delta"
         QuotaAttributionTier.TIER_3_UNAVAILABLE, null -> "Unavailable (—)"
     }
-    val bonusText = snapshot?.bonusRawText?.takeIf { it.isNotBlank() }
-        ?: account.quotaBonusText?.takeIf { it.isNotBlank() }
-        ?: snapshot?.bonusRemainingValue?.let { v ->
-            val num = if (v % 1.0 == 0.0) v.toLong().toString() else String.format(Locale.US, "%.1f", v)
-            listOfNotNull(num, snapshot.bonusUnitLabel?.takeIf { it.isNotBlank() }).joinToString(" ")
-        } ?: "—"
+    val bonusText = QuotaBonusFormatter.display(
+        raw = snapshot?.bonusRawText?.takeIf { it.isNotBlank() } ?: account.quotaBonusText?.takeIf { it.isNotBlank() },
+        percentRemaining = snapshot?.bonusPercentRemaining,
+        leftText = snapshot?.bonusLeftText,
+        remainingValue = snapshot?.bonusRemainingValue,
+        unitLabel = snapshot?.bonusUnitLabel,
+        neverExpires = snapshot?.bonusNeverExpires == true,
+        stale = snapshot?.bonusStale == true,
+    ) ?: "—"
     val uiItems = items.map { item ->
+        val unitLabel = item.unitLabel
         val valueText = when {
             item.isEstimated && item.remainingValue != null -> {
                 val delta = item.remainingValue!!.toInt()
                 val sign = if (delta >= 0) "-" else "+"
                 "$sign${kotlin.math.abs(delta)}% since last read"
+            }
+            unitLabel != null && unitLabel.contains("tokens", ignoreCase = true) &&
+                unitLabel.contains("left", ignoreCase = true) -> {
+                val pct = item.percentRemaining?.let { "$it% · " }.orEmpty()
+                val tokenText = if (item.remainingValue != null && unitLabel.none { it.isDigit() }) {
+                    val rem = if (item.remainingValue!! % 1.0 == 0.0) item.remainingValue!!.toLong().toString() else String.format(Locale.US, "%.1f", item.remainingValue!!)
+                    "$rem $unitLabel"
+                } else {
+                    unitLabel
+                }
+                "$pct$tokenText"
             }
             item.remainingValue != null -> {
                 val rem = if (item.remainingValue!! % 1.0 == 0.0) item.remainingValue!!.toLong().toString() else String.format(Locale.US, "%.1f", item.remainingValue!!)
@@ -306,6 +329,7 @@ private fun buildMoreAttributionSheet(
         sourceStatusLabel = sourceLabel,
         attributionTierLabel = tierLabel,
         bonusText = bonusText,
+        bonusStale = snapshot?.bonusStale == true,
         lastSyncedText = formatLastReadUtc(fetchedMs),
         resetCountdownText = formatter.format(resetMs),
         resetUtcText = formatter.formatUtcDateTime(resetMs),

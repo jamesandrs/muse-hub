@@ -47,7 +47,7 @@ object TraceVerifier {
         host: String = "127.0.0.1",
         port: Int,
         proxyType: Proxy.Type = Proxy.Type.HTTP,
-        timeoutMs: Int = 8_000,
+        timeoutMs: Int = 15_000,
         traceUrls: List<String> = TRACE_URLS,
     ): AppResult<Pair<ExitTrace, Int>> = withContext(Dispatchers.IO) {
         val proxy = if (proxyType == Proxy.Type.DIRECT) Proxy.NO_PROXY else Proxy(proxyType, InetSocketAddress(host, port))

@@ -22,6 +22,7 @@ dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:database"))
     implementation(project(":core:backup"))
+    implementation(project(":core:webview-engine"))
     implementation(project(":core:ui"))
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))

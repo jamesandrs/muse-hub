@@ -53,6 +53,7 @@ import com.bidunnn.musehub.core.ui.components.MuseSwitch
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
 import com.bidunnn.musehub.core.ui.theme.ThemeMode
+import com.bidunnn.musehub.core.ui.theme.appearanceLabel
 import kotlin.math.roundToInt
 
 private enum class BackupOp { EXPORT_APP, EXPORT_PROFILE, IMPORT }
@@ -103,7 +104,7 @@ fun MoreRoute(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("More", style = MuseHubTextStyles.ScreenTitle, color = colors.textPrimary)
                 Spacer(Modifier.weight(1f))
-                Text("System default", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+                Text(themeMode.appearanceLabel(), style = MuseHubTextStyles.Meta, color = colors.textTertiary)
             }
         }
         item { Text("Appearance", style = MuseHubTextStyles.SectionHeader, color = colors.textPrimary) }

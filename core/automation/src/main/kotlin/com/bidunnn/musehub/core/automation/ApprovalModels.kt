@@ -1,6 +1,24 @@
 package com.bidunnn.musehub.core.automation
 
 import com.bidunnn.musehub.core.database.ApprovalCategory
+import com.bidunnn.musehub.core.database.ApprovalDecision
+
+data class ApprovalExecResult(val ok: Boolean, val reason: String = "")
+
+sealed interface ApprovalActionResult {
+    data class Executed(val approvalId: String, val decision: ApprovalDecision) : ApprovalActionResult
+    data class AlreadyResolved(val approvalId: String) : ApprovalActionResult
+    data class UnavailableSlept(val accountId: String) : ApprovalActionResult
+    data class UnavailableSlotProcess(val accountId: String) : ApprovalActionResult
+    data object HardBlocked : ApprovalActionResult
+    data class Failed(val reason: String) : ApprovalActionResult
+}
+
+fun ApprovalActionResult.Executed.toastLabel(): String = when (decision) {
+    ApprovalDecision.DENY -> "Denied in chat"
+    ApprovalDecision.ALLOW, ApprovalDecision.ALWAYS_ALLOW -> "Approved in chat"
+    else -> "Resolved in chat"
+}
 
 enum class ButtonOption {
     ALLOW_ONCE,

@@ -48,6 +48,8 @@ class ApprovalCoordinatorTest {
         override suspend fun updateQuota(id: String, pct: Int?, bonus: String?, resetMs: Long?, fetchedMs: Long) = Unit
         override suspend fun updateAuthState(id: String, state: AuthState) = Unit
         override suspend fun updateAvatar(id: String, avatarUri: String?) = Unit
+        override suspend fun updateAvatarSuccess(id: String, localPath: String, sourceUrl: String?, source: String, fetchedAtMs: Long) = Unit
+        override suspend fun updateAvatarFailure(id: String, failedAtMs: Long, failureCount: Int) = Unit
     }
 
     private class FakeApprovalDao : ApprovalDao {
@@ -512,5 +514,173 @@ class ApprovalCoordinatorTest {
 
         assertEquals(listOf("ok_1"), h.executions.map { it.first })
         assertEquals(listOf("ok_1"), h.approvalDao.audits.map { it.approvalId })
+    }
+
+    @Test fun snapshotReconcileRemovesStaleAfterGraceAndEmitsDomGone() = runTest {
+        val h = harness()
+        val events = mutableListOf<ApprovalResolvedEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            h.eventBus.events.collect { events += it }
+        }
+        h.pendingStore.upsert(PendingApproval(request("stale_1"), "Research", false, "watch", true))
+        h.coordinator.onSnapshot("acc_1", liveIds = emptySet(), hasBanner = false, panelOpen = false, nowMs = 1_000L)
+        runCurrent()
+        assertNotNull(h.pendingStore.find("stale_1"))
+
+        h.coordinator.onSnapshot("acc_1", liveIds = emptySet(), hasBanner = false, panelOpen = false, nowMs = 4_000L)
+        runCurrent()
+        assertNull(h.pendingStore.find("stale_1"))
+        assertEquals(
+            ResolutionSource.DOM_GONE,
+            events.single { it.approvalId == "stale_1" }.resolutionSource,
+        )
+    }
+
+    @Test fun snapshotWithCollapsedBannerKeepsPendingEntries() = runTest {
+        val h = harness()
+        h.pendingStore.upsert(PendingApproval(request("banner_1"), "Research", false, "watch", true))
+        h.coordinator.onSnapshot("acc_1", liveIds = emptySet(), hasBanner = true, panelOpen = false, nowMs = 100_000L)
+        assertNotNull(h.pendingStore.find("banner_1"))
+    }
+
+    @Test fun trustRuleIsCreatedOnlyAfterSuccessfulExecutionAndRetriesReuseExistingRule() = runTest {
+        var succeed = false
+        val h = harness(accounts = listOf(account(level = AutoApproveLevel.L0_OFF)), resultProvider = { succeed })
+        h.pendingStore.upsert(PendingApproval(request("tr_retry"), "Research", false, "watch", true))
+        val results = mutableListOf<ApprovalActionResult>()
+        h.coordinator.resolveManually("tr_retry", ApprovalDecision.ALWAYS_ALLOW, TriggerSource.MANUAL_UI) { results += it }
+        advanceTimeBy(2_000)
+        runCurrent()
+
+        assertTrue("failed click must not persist a trust rule", h.approvalDao.getRules("acc_1").isEmpty())
+        assertEquals(ApprovalActionResult.Failed("button_not_found_or_detached"), results.single())
+        assertNotNull(h.pendingStore.find("tr_retry"))
+
+        succeed = true
+        h.coordinator.resolveManually("tr_retry", ApprovalDecision.ALWAYS_ALLOW, TriggerSource.MANUAL_UI) { results += it }
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(1, h.approvalDao.getRules("acc_1").size)
+        assertTrue(results.last() is ApprovalActionResult.Executed)
+
+        h.coordinator.resolveManually("tr_retry", ApprovalDecision.ALLOW, TriggerSource.MANUAL_UI) { results += it }
+        assertEquals(ApprovalActionResult.AlreadyResolved("tr_retry"), results.last())
+    }
+
+    @Test fun alwaysAllowReusesExistingTrustRuleIdWithoutConflict() = runTest {
+        val h = harness(accounts = listOf(account(level = AutoApproveLevel.L0_OFF)))
+        h.approvalDao.rules += ApprovalRuleEntity(
+            id = "existing_rule",
+            accountId = "acc_1",
+            category = ApprovalCategory.ACTION,
+            hostPattern = "github.com",
+            decision = ApprovalDecision.ALWAYS_ALLOW,
+            createdAtMs = 1L,
+        )
+        h.pendingStore.upsert(PendingApproval(request("tr_dup"), "Research", false, "watch", true))
+        h.coordinator.resolveManually("tr_dup", ApprovalDecision.ALWAYS_ALLOW, TriggerSource.MANUAL_UI)
+        advanceTimeBy(2_000)
+        runCurrent()
+
+        assertEquals(1, h.approvalDao.getRules("acc_1").size)
+        val row = h.approvalDao.audits.single { it.approvalId == "tr_dup" }
+        assertEquals("existing_rule", row.trustRuleId)
+        assertTrue(row.createdTrustRule)
+    }
+
+    @Test fun bannerOpenerIgnoresChatTitlesAndApprovalsHistoryAndRespectsEmptyPanelBackoff() = runTest {
+        val h = harness()
+        val expanded = mutableListOf<String>()
+        h.coordinator.onExpandBannerInWebView = { _, label -> expanded += label }
+
+        h.coordinator.handleBannerDetected("acc_1", "Review unit 3.1", nowMs = 1_000L)
+        h.coordinator.handleBannerDetected("acc_1", "Approvals history", nowMs = 1_000L)
+        h.coordinator.handleBannerDetected("acc_1", "Today", nowMs = 1_000L)
+        assertTrue("Chat titles and generic tabs must never open an approvals panel", expanded.isEmpty())
+
+        h.coordinator.handleBannerDetected("acc_1", "Needs review", nowMs = 1_000L)
+        assertEquals(listOf("needs_review"), expanded)
+        h.coordinator.handleBannerDetected("acc_1", "Needs review", nowMs = 10_999L)
+        assertEquals("10s review cooldown must hold", 1, expanded.size)
+        h.coordinator.onOpenerResult("acc_1", "needs_review", pendingCount = 0, nowMs = 11_000L)
+        h.coordinator.handleBannerDetected("acc_1", "Needs review", nowMs = 11_000L)
+        h.coordinator.handleBannerDetected("acc_1", "Needs review", nowMs = 600_000L)
+        assertEquals("Empty panel must block the same signal until TTL", 1, expanded.size)
+
+        h.coordinator.handleBannerDetected("acc_1", "Needs approval", nowMs = 12_000L)
+        assertEquals("A new pending signal must be allowed", 2, expanded.size)
+        h.coordinator.onOpenerResult("acc_1", "needs_approval", pendingCount = 1, nowMs = 13_000L)
+        h.coordinator.handleBannerDetected("acc_1", "Needs approval", nowMs = 23_000L)
+        assertEquals("Actionable panel must clear the empty-panel block", 3, expanded.size)
+    }
+
+    @Test fun manualDenyAlsoHonorsAvailabilityAndNotWarmIsNotAlreadyResolved() = runTest {
+        val hSlept = harness(accounts = listOf(account().copy(isSleeping = true)))
+        hSlept.pendingStore.upsert(PendingApproval(request("deny_sleep"), "Research", false, "watch", true))
+        val sleptResults = mutableListOf<ApprovalActionResult>()
+        hSlept.coordinator.resolveManually("deny_sleep", ApprovalDecision.DENY, TriggerSource.MANUAL_UI) { sleptResults += it }
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(ApprovalActionResult.UnavailableSlept("acc_1"), sleptResults.single())
+        assertTrue(hSlept.executions.isEmpty())
+        assertNotNull(hSlept.pendingStore.find("deny_sleep"))
+
+        val h = harness()
+        h.coordinator.onExecuteVerifiedInWebView = { _, _, _, cb -> cb(ApprovalExecResult(false, "not_warm")) }
+        h.coordinator.isWarmProvider = { true }
+        h.pendingStore.upsert(PendingApproval(request("deny_cold"), "Research", false, "watch", true))
+        val coldResults = mutableListOf<ApprovalActionResult>()
+        h.coordinator.resolveManually("deny_cold", ApprovalDecision.DENY, TriggerSource.MANUAL_UI) { coldResults += it }
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(ApprovalActionResult.UnavailableSlept("acc_1"), coldResults.single())
+        assertNotNull(h.pendingStore.find("deny_cold"))
+    }
+
+    @Test fun manualAllowReturnsExplicitUnavailableAndHardBlockedResults() = runTest {
+        val hSlept = harness(accounts = listOf(account().copy(isSleeping = true)))
+        hSlept.pendingStore.upsert(PendingApproval(request("sleep_1"), "Research", false, "watch", true))
+        val sleptResults = mutableListOf<ApprovalActionResult>()
+        hSlept.coordinator.resolveManually("sleep_1", ApprovalDecision.ALLOW, TriggerSource.MANUAL_UI) { sleptResults += it }
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(ApprovalActionResult.UnavailableSlept("acc_1"), sleptResults.single())
+        assertTrue(hSlept.executions.isEmpty())
+
+        val hSlot = harness(
+            accounts = listOf(account().copy(isolationMode = com.bidunnn.musehub.core.database.IsolationMode.DEDICATED_SLOT)),
+        )
+        hSlot.pendingStore.upsert(PendingApproval(request("slot_1"), "Research", false, "watch", true))
+        val slotResults = mutableListOf<ApprovalActionResult>()
+        hSlot.coordinator.resolveManually("slot_1", ApprovalDecision.ALLOW, TriggerSource.MANUAL_UI) { slotResults += it }
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(ApprovalActionResult.UnavailableSlotProcess("acc_1"), slotResults.single())
+        assertTrue(hSlot.executions.isEmpty())
+
+        val hHard = harness()
+        hHard.pendingStore.upsert(
+            PendingApproval(
+                request(
+                    "pay_manual",
+                    category = ApprovalCategory.CHECKOUT,
+                    targetHost = "stripe.com",
+                    toolAction = "Complete checkout",
+                    summary = "Complete checkout",
+                    targetPath = null,
+                    checkout = true,
+                ),
+                "Research",
+                false,
+                "watch",
+                allowQuickActions = true,
+            ),
+        )
+        val hardResults = mutableListOf<ApprovalActionResult>()
+        hHard.coordinator.resolveManually("pay_manual", ApprovalDecision.ALLOW, TriggerSource.MANUAL_UI) { hardResults += it }
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(ApprovalActionResult.HardBlocked, hardResults.single())
+        assertTrue("Hard Safety Guard must re-block manual ALLOW", hHard.executions.isEmpty())
     }
 }

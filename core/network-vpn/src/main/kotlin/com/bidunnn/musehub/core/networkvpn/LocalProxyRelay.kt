@@ -7,16 +7,19 @@ import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLSocketFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -30,6 +33,8 @@ class LocalProxyRelay(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var serverSocket: ServerSocket? = null
     private var acceptJob: Job? = null
+    private val activeLock = Any()
+    private val activeSockets = mutableSetOf<Socket>()
     private val crlf = "${13.toChar()}${10.toChar()}"
 
     var boundPort: Int = -1
@@ -47,6 +52,7 @@ class LocalProxyRelay(
             acceptJob = scope.launch {
                 while (isActive && !ss.isClosed) {
                     val client = try { ss.accept() } catch (_: Exception) { break }
+                    trackSocket(client)
                     launch { handleClient(client) }
                 }
             }
@@ -61,62 +67,124 @@ class LocalProxyRelay(
         try { serverSocket?.close() } catch (_: Exception) {}
         serverSocket = null
         boundPort = -1
+        val snapshot = synchronized(activeLock) {
+            val copy = activeSockets.toList()
+            activeSockets.clear()
+            copy
+        }
+        snapshot.forEach { sock ->
+            try { sock.close() } catch (_: Exception) {}
+        }
+        scope.cancel()
+    }
+
+    private fun trackSocket(sock: Socket) {
+        synchronized(activeLock) { activeSockets.add(sock) }
+    }
+
+    private fun untrackSocket(sock: Socket) {
+        synchronized(activeLock) { activeSockets.remove(sock) }
     }
 
     private fun handleClient(client: Socket) {
         client.use { c ->
-            c.soTimeout = headerTimeoutMs
-            val cIn = c.getInputStream()
-            val cOut = c.getOutputStream()
-            val headerBytes = readHttpHeaders(cIn) ?: return
-            val headerText = headerBytes.toString(Charsets.ISO_8859_1)
-            val firstLine = headerText.lineSequence().firstOrNull() ?: return
-            val parts = firstLine.split(" ")
-            if (parts.size < 2) return
-            val method = parts[0].uppercase()
-            val target = parts[1]
-            val (destHost, destPort) = parseTarget(method, target) ?: run {
-                cOut.write("HTTP/1.1 400 Bad Request${crlf}Connection: close${crlf}${crlf}".toByteArray())
-                return
-            }
-            val remote = try {
-                openUpstream(method, destHost, destPort)
-            } catch (e: ProxyAuthException) {
-                onAuthFailure?.invoke(e.message ?: "Proxy auth failed")
-                cOut.write("HTTP/1.1 407 Proxy Authentication Required${crlf}Connection: close${crlf}${crlf}".toByteArray())
-                return
-            } catch (_: Exception) {
-                cOut.write("HTTP/1.1 502 Bad Gateway${crlf}Connection: close${crlf}${crlf}".toByteArray())
-                return
-            }
-            remote.use { r ->
-                val rIn = r.getInputStream()
-                val rOut = r.getOutputStream()
-                if (method == "CONNECT") {
-                    cOut.write("HTTP/1.1 200 Connection Established${crlf}${crlf}".toByteArray())
+            try {
+                c.soTimeout = headerTimeoutMs
+                val cIn = c.getInputStream()
+                val cOut = c.getOutputStream()
+                val headerBytes = try {
+                    readHttpHeaders(cIn)
+                } catch (_: HeaderTooLargeException) {
+                    cOut.write("HTTP/1.1 431 Request Header Fields Too Large${crlf}Connection: close${crlf}${crlf}".toByteArray())
                     cOut.flush()
-                } else {
-                    val outgoing = when {
-                        upstream.kind == TunnelKind.SOCKS5 -> rewriteOriginForm(headerBytes)
-                        else -> headerBytes
-                    }
-                    rOut.write(outgoing)
-                    rOut.flush()
+                    return
+                } ?: return
+                val headerText = headerBytes.toString(Charsets.ISO_8859_1)
+                val firstLine = headerText.lineSequence().firstOrNull() ?: return
+                val parts = firstLine.split(" ")
+                if (parts.size < 2) {
+                    cOut.write("HTTP/1.1 400 Bad Request${crlf}Connection: close${crlf}${crlf}".toByteArray())
+                    cOut.flush()
+                    return
                 }
-                c.soTimeout = establishedReadTimeoutMs
-                r.soTimeout = establishedReadTimeoutMs
-                val pump = scope.launch { pipe(cIn, rOut) }
-                pipe(rIn, cOut)
-                pump.cancel()
+                val method = parts[0].uppercase()
+                val target = parts[1]
+                val (destHost, destPort) = parseTarget(method, target) ?: run {
+                    cOut.write("HTTP/1.1 400 Bad Request${crlf}Connection: close${crlf}${crlf}".toByteArray())
+                    cOut.flush()
+                    return
+                }
+                val remote = try {
+                    openUpstream(method, destHost, destPort)
+                } catch (e: ProxyAuthException) {
+                    onAuthFailure?.invoke(e.message ?: "Proxy auth failed")
+                    cOut.write("HTTP/1.1 407 Proxy Authentication Required${crlf}Connection: close${crlf}${crlf}".toByteArray())
+                    cOut.flush()
+                    return
+                } catch (_: Exception) {
+                    cOut.write("HTTP/1.1 502 Bad Gateway${crlf}Connection: close${crlf}${crlf}".toByteArray())
+                    cOut.flush()
+                    return
+                }
+                trackSocket(remote)
+                remote.use { r ->
+                    try {
+                        val rIn = r.getInputStream()
+                        val rOut = r.getOutputStream()
+                        if (method == "CONNECT") {
+                            cOut.write("HTTP/1.1 200 Connection Established${crlf}${crlf}".toByteArray())
+                            cOut.flush()
+                        } else {
+                            val outgoing = when {
+                                upstream.kind == TunnelKind.SOCKS5 -> rewriteOriginForm(headerBytes)
+                                else -> headerBytes
+                            }
+                            rOut.write(outgoing)
+                            rOut.flush()
+                        }
+                        c.soTimeout = establishedReadTimeoutMs
+                        r.soTimeout = establishedReadTimeoutMs
+                        val pump = scope.launch {
+                            pipe(cIn, rOut)
+                            try { r.shutdownOutput() } catch (_: Exception) {}
+                        }
+                        pipe(rIn, cOut)
+                        try { c.shutdownOutput() } catch (_: Exception) {}
+                        pump.cancel()
+                    } finally {
+                        untrackSocket(r)
+                    }
+                }
+            } finally {
+                untrackSocket(c)
             }
         }
     }
 
     private fun openUpstream(method: String, destHost: String, destPort: Int): Socket {
-        val raw = Socket().apply {
-            connect(InetSocketAddress(upstream.host, upstream.port), 12_000)
-            soTimeout = 15_000
+        val raw = Socket()
+        val addresses = try {
+            InetAddress.getAllByName(upstream.host).sortedBy { it is Inet6Address }
+        } catch (e: Exception) {
+            raw.close()
+            throw e
         }
+        var connected = false
+        var lastError: Exception? = null
+        for (addr in addresses) {
+            try {
+                raw.connect(InetSocketAddress(addr, upstream.port), 12_000)
+                connected = true
+                break
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        if (!connected) {
+            raw.close()
+            throw lastError ?: IllegalStateException("Unable to connect upstream proxy")
+        }
+        raw.soTimeout = 15_000
         return when (upstream.kind) {
             TunnelKind.SOCKS5 -> raw.also { negotiateSocks5(it, destHost, destPort) }
             TunnelKind.HTTP -> if (method == "CONNECT") raw.also { negotiateHttpConnect(it, destHost, destPort) } else raw
@@ -130,9 +198,10 @@ class LocalProxyRelay(
 
     private fun negotiateHttpConnect(sock: Socket, destHost: String, destPort: Int) {
         val out = sock.getOutputStream()
+        val hostForHeader = if (destHost.contains(':') && !destHost.startsWith("[")) "[$destHost]" else destHost
         val sb = StringBuilder()
-        sb.append("CONNECT $destHost:$destPort HTTP/1.1$crlf")
-        sb.append("Host: $destHost:$destPort$crlf")
+        sb.append("CONNECT $hostForHeader:$destPort HTTP/1.1$crlf")
+        sb.append("Host: $hostForHeader:$destPort$crlf")
         if (!upstream.username.isNullOrEmpty()) {
             val creds = "${upstream.username}:${upstream.password.orEmpty()}".toByteArray(Charsets.UTF_8)
             val b64 = Base64.getEncoder().encodeToString(creds)
@@ -202,19 +271,43 @@ class LocalProxyRelay(
 
     private fun parseTarget(method: String, target: String): Pair<String, Int>? {
         if (method == "CONNECT") {
-            val hostRaw = target.substringBeforeLast(":")
-            val port = target.substringAfterLast(":").toIntOrNull() ?: 443
-            val host = when {
-                hostRaw.startsWith("[") && hostRaw.endsWith("]") -> hostRaw.substring(1, hostRaw.length - 1)
-                else -> hostRaw
-            }
+            val (host, portRaw) = splitHostPort(target) ?: return null
+            val port = portRaw?.toIntOrNull() ?: 443
             return if (host.isBlank() || port !in 1..65535) null else host to port
         }
-        val withoutScheme = target.substringAfter("://", target)
-        val authority = withoutScheme.substringBefore("/")
-        val host = authority.substringBefore(":")
-        val port = if (authority.contains(":")) authority.substringAfter(":").toIntOrNull() ?: 80 else 80
+        val schemeEnd = target.indexOf("://")
+        val scheme = if (schemeEnd > 0) target.substring(0, schemeEnd).lowercase() else ""
+        val rest = if (schemeEnd >= 0) target.substring(schemeEnd + 3) else target
+        val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+        val defaultPort = if (scheme == "https") 443 else 80
+        val (host, portRaw) = splitHostPort(authority) ?: return null
+        val port = portRaw?.toIntOrNull() ?: defaultPort
         return if (host.isBlank() || port !in 1..65535) null else host to port
+    }
+
+    private fun splitHostPort(authority: String): Pair<String, String?>? {
+        if (authority.isBlank()) return null
+        if (authority.startsWith("[")) {
+            val close = authority.indexOf(']')
+            if (close < 0) return null
+            val host = authority.substring(1, close)
+            val rest = authority.substring(close + 1)
+            if (rest.isEmpty()) return host to null
+            if (!rest.startsWith(":")) return null
+            return host to rest.substring(1)
+        }
+        val firstColon = authority.indexOf(':')
+        val lastColon = authority.lastIndexOf(':')
+        if (firstColon >= 0 && firstColon == lastColon) {
+            val host = authority.substring(0, firstColon)
+            val port = authority.substring(firstColon + 1)
+            return host to port
+        }
+        if (firstColon != lastColon) {
+            // Unbracketed IPv6 literal: treat whole token as host with default port.
+            return authority to null
+        }
+        return authority to null
     }
 
     private fun rewriteOriginForm(headerBytes: ByteArray): ByteArray {
@@ -231,7 +324,19 @@ class LocalProxyRelay(
         val newFirst = "${parts[0]} $pathQuery $version"
         val idx = text.indexOf(first)
         if (idx < 0) return headerBytes
-        val newText = text.substring(0, idx) + newFirst + text.substring(idx + first.length)
+        var newText = text.substring(0, idx) + newFirst + text.substring(idx + first.length)
+        val headerEnd = newText.indexOf("\r\n\r\n")
+        if (headerEnd >= 0) {
+            var head = newText.substring(0, headerEnd)
+            val tail = newText.substring(headerEnd)
+            val connRegex = Regex("(?im)^Connection\\s*:.*$")
+            head = if (connRegex.containsMatchIn(head)) {
+                connRegex.replace(head, "Connection: close")
+            } else {
+                "$head\r\nConnection: close"
+            }
+            newText = head + tail
+        }
         return newText.toByteArray(Charsets.ISO_8859_1)
     }
 
@@ -251,7 +356,7 @@ class LocalProxyRelay(
                 else -> 0
             }
         }
-        return null
+        throw HeaderTooLargeException()
     }
 
     private fun readExact(inp: InputStream, count: Int): ByteArray {
@@ -278,4 +383,5 @@ class LocalProxyRelay(
     }
 
     private class ProxyAuthException(message: String) : Exception(message)
+    private class HeaderTooLargeException : Exception()
 }

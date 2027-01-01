@@ -48,6 +48,7 @@ import com.bidunnn.musehub.core.database.IsolationMode
 import com.bidunnn.musehub.core.automation.PendingApproval
 import com.bidunnn.musehub.core.common.quota.QuotaHealth
 import com.bidunnn.musehub.core.common.quota.QuotaRolloverEvaluator
+import com.bidunnn.musehub.core.common.quota.QuotaSourceStatus
 import com.bidunnn.musehub.core.ui.components.ApprovalRowAction
 import com.bidunnn.musehub.core.ui.components.InlineApprovalRow
 import com.bidunnn.musehub.core.ui.components.MuseAlertTriangleIcon
@@ -64,6 +65,7 @@ import com.bidunnn.musehub.core.ui.components.SlimSearchBar
 import com.bidunnn.musehub.core.ui.components.rememberQuotaClockMs
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
+import com.bidunnn.musehub.core.webviewengine.inlineSheetStatus
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -84,10 +86,12 @@ fun HubRoute(
     viewModel: HubViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val inFlightPendingIds by viewModel.inFlightPendingIds.collectAsStateWithLifecycle()
     val colors = MuseHubTheme.colors
     var menuAccount by remember { mutableStateOf<AccountEntity?>(null) }
     var confirmDelete by remember { mutableStateOf<AccountEntity?>(null) }
     var attributionAccountId by remember { mutableStateOf<String?>(null) }
+    var quotaRefreshNotice by remember { mutableStateOf<String?>(null) }
 
     val resetTimestamps = remember(state.allAccounts, state.quotaSnapshotsByAccount) {
         state.allAccounts.map { acc ->
@@ -178,15 +182,25 @@ fun HubRoute(
                                 .padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            val warmSnap = state.quotaSnapshotsByAccount[acc.id]
+                            val warmPct = warmSnap?.weeklyFreePercent ?: acc.quotaWeeklyPercent
+                            val warmEval = QuotaRolloverEvaluator(tickClock).evaluate(
+                                warmPct,
+                                warmSnap?.resetAtUtcMs ?: acc.quotaResetAtUtcMs,
+                                warmSnap?.capturedAtMs ?: acc.quotaFetchedAtMs,
+                            )
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 QuotaRingAvatar(
                                     acc.displayName,
-                                    acc.quotaWeeklyPercent,
+                                    warmPct,
                                     false,
                                     AvatarPalette[Math.floorMod(acc.sortOrder, AvatarPalette.size)],
                                     size = 28.dp,
                                     avatarUri = acc.avatarUri,
+                                    avatarLocalPath = acc.avatarLocalPath,
+                                    avatarCacheKey = acc.avatarFetchedAtMs?.toString(),
                                     isAwaitingResetSync = acc.id in quotaSummary.awaitingResetAccountIds,
+                                    isStale = warmEval.sourceStatus == QuotaSourceStatus.STALE,
                                 )
                                 Text(acc.displayName, style = MuseHubTextStyles.Control, color = colors.textPrimary, maxLines = 1, modifier = Modifier.weight(1f))
                             }
@@ -273,16 +287,26 @@ fun HubRoute(
                     state.visibleAccounts.forEachIndexed { idx, acc ->
                         if (idx > 0) HorizontalDivider(modifier = Modifier.padding(start = 68.dp), color = colors.borderSubtle, thickness = 1.dp)
                         val pendingItem = state.pendingByAccount[acc.id]
+                        val rowSnap = state.quotaSnapshotsByAccount[acc.id]
+                        val rowPct = rowSnap?.weeklyFreePercent ?: acc.quotaWeeklyPercent
+                        val rowEval = QuotaRolloverEvaluator(tickClock).evaluate(
+                            rowPct,
+                            rowSnap?.resetAtUtcMs ?: acc.quotaResetAtUtcMs,
+                            rowSnap?.capturedAtMs ?: acc.quotaFetchedAtMs,
+                        )
                         AccountRow(
                             account = acc,
                             pending = pendingItem,
                             sharedBadge = state.sharedBadges[acc.id],
+                            quotaPercent = rowPct,
+                            isStale = rowEval.sourceStatus == QuotaSourceStatus.STALE,
                             isAwaitingResetSync = acc.id in quotaSummary.awaitingResetAccountIds,
+                            pendingInFlight = pendingItem?.request?.approvalId in inFlightPendingIds,
                             tint = AvatarPalette[Math.floorMod(acc.sortOrder, AvatarPalette.size)],
                             onOpen = { onOpenAccount(acc.id) },
                             onLongPress = { menuAccount = acc },
                             onToggleSleep = { viewModel.toggleSleep(acc) },
-                            onOpenQuota = { attributionAccountId = acc.id },
+                            onOpenQuota = { attributionAccountId = acc.id; quotaRefreshNotice = null },
                             onAllow = { pendingItem?.let { viewModel.allowPending(it.request.approvalId) } },
                             onAlways = { pendingItem?.let { viewModel.alwaysPending(it.request.approvalId) } },
                             onDeny = { pendingItem?.let { viewModel.denyPending(it.request.approvalId) } },
@@ -334,8 +358,11 @@ fun HubRoute(
             val items by itemsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
             QuotaAttributionSheet(
                 ui = HubQuotaMapper.buildAttributionSheet(target, snap, items, tickClock),
-                onDismiss = { attributionAccountId = null },
-                onRefreshClick = { viewModel.refreshQuota(target) },
+                onDismiss = { attributionAccountId = null; quotaRefreshNotice = null },
+                onRefreshClick = {
+                    quotaRefreshNotice = viewModel.refreshQuota(target).inlineSheetStatus(target.displayName)
+                },
+                statusMessage = quotaRefreshNotice,
             )
         }
     }
@@ -407,7 +434,10 @@ private fun AccountRow(
     account: AccountEntity,
     pending: PendingApproval?,
     sharedBadge: String? = null,
+    quotaPercent: Int?,
+    isStale: Boolean,
     isAwaitingResetSync: Boolean,
+    pendingInFlight: Boolean = false,
     tint: Color,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
@@ -418,7 +448,7 @@ private fun AccountRow(
     onDeny: () -> Unit,
 ) {
     val colors = MuseHubTheme.colors
-    val pct = account.quotaWeeklyPercent?.coerceIn(0, 100)
+    val pct = quotaPercent?.coerceIn(0, 100)
     val badgeColor = when {
         account.isSleeping -> colors.textSecondary
         pct == null -> colors.textTertiary
@@ -435,12 +465,15 @@ private fun AccountRow(
         ) {
             QuotaRingAvatar(
                 account.displayName,
-                account.quotaWeeklyPercent,
+                quotaPercent,
                 account.isSleeping,
                 tint,
                 size = 40.dp,
                 avatarUri = account.avatarUri,
+                avatarLocalPath = account.avatarLocalPath,
+                avatarCacheKey = account.avatarFetchedAtMs?.toString(),
                 isAwaitingResetSync = isAwaitingResetSync,
+                isStale = isStale,
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -470,15 +503,16 @@ private fun AccountRow(
         }
         if (pending != null) {
             Box(Modifier.fillMaxWidth().padding(start = 66.dp, end = 14.dp, bottom = 12.dp)) {
-                val action = if (pending.isHardBlocked) {
-                    ApprovalRowAction.HardBlocked("Open", onOpen, onDeny)
-                } else {
-                    ApprovalRowAction.Standard(onAllow, onAlways, onDeny)
+                val action = when {
+                    pending.isHardBlocked -> ApprovalRowAction.HardBlocked("Open", onOpen, onDeny)
+                    !pending.allowQuickActions -> ApprovalRowAction.ReviewOnly("Open", onOpen, onDeny)
+                    else -> ApprovalRowAction.Standard(onAllow, onAlways, onDeny)
                 }
                 InlineApprovalRow(
                     host = pending.request.targetHost,
                     subtitle = if (pending.isHardBlocked) pending.reason else pending.request.summary.ifBlank { pending.reason },
                     action = action,
+                    inFlight = pendingInFlight,
                 )
             }
         }

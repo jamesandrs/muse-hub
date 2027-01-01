@@ -111,4 +111,24 @@ object MuseHubMigrations {
             )
         }
     }
+
+    val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `accounts` ADD COLUMN `avatarLocalPath` TEXT")
+            db.execSQL("ALTER TABLE `accounts` ADD COLUMN `avatarSourceUrl` TEXT")
+            db.execSQL("ALTER TABLE `accounts` ADD COLUMN `avatarSource` TEXT NOT NULL DEFAULT 'NONE'")
+            db.execSQL("ALTER TABLE `accounts` ADD COLUMN `avatarFetchedAtMs` INTEGER")
+            db.execSQL("ALTER TABLE `accounts` ADD COLUMN `avatarFetchFailedAtMs` INTEGER")
+            db.execSQL("ALTER TABLE `accounts` ADD COLUMN `avatarFailureCount` INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `quota_snapshots` ADD COLUMN `bonusPercentRemaining` INTEGER")
+            db.execSQL("ALTER TABLE `quota_snapshots` ADD COLUMN `bonusLeftText` TEXT")
+            db.execSQL("ALTER TABLE `quota_snapshots` ADD COLUMN `bonusNeverExpires` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `quota_snapshots` ADD COLUMN `bonusStale` INTEGER NOT NULL DEFAULT 0")
+        }
+    }
 }

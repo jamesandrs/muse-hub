@@ -65,12 +65,15 @@ fun QueueRoute(
     val pending by viewModel.pending.collectAsStateWithLifecycle()
     val audit by viewModel.auditEvents.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
+    val inFlightIds by viewModel.inFlightIds.collectAsStateWithLifecycle()
+    val warmIds by viewModel.warmAccountIds.collectAsStateWithLifecycle()
     var tabIndex by remember { mutableIntStateOf(0) }
     var activityFilter by remember { mutableStateOf(ActivityFilter.ALL) }
     val filteredAudit = remember(audit, activityFilter) { audit.filter { activityFilter.matches(it) } }
 
     val accountNames = remember(accounts) { accounts.associate { it.id to it.displayName } }
-    val watchingCount = accounts.count { it.isWatched && !it.isSleeping }
+    val watchedConfigured = accounts.count { it.isWatched && !it.isSleeping }
+    val watchingCount = accounts.count { it.isWatched && !it.isSleeping && it.id in warmIds }
     val sleepingCount = accounts.count { it.isSleeping }
     val blockedCount = pending.count { it.isHardBlocked }
     val reviewCount = pending.count { !it.isHardBlocked }
@@ -84,7 +87,8 @@ fun QueueRoute(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Queue", style = MuseHubTextStyles.ScreenTitle, color = colors.textPrimary)
                 Spacer(Modifier.weight(1f))
-                Text("$watchingCount watching", style = MuseHubTextStyles.Control, color = if (watchingCount > 0) colors.statusOk else colors.textTertiary)
+                val watchLabel = if (watchedConfigured > watchingCount) "$watchingCount active · $watchedConfigured configured" else "$watchingCount watching"
+                Text(watchLabel, style = MuseHubTextStyles.Control, color = if (watchingCount > 0) colors.statusOk else colors.textTertiary)
             }
         }
         item {
@@ -128,6 +132,7 @@ fun QueueRoute(
                     items(pending, key = { it.request.approvalId }) { item ->
                         PendingCard(
                             item = item,
+                            inFlight = item.request.approvalId in inFlightIds,
                             onAllow = { viewModel.allow(item.request.approvalId) },
                             onAlways = { viewModel.alwaysAllow(item.request.approvalId) },
                             onDeny = { viewModel.deny(item.request.approvalId) },
@@ -235,6 +240,7 @@ private fun RadarCell(label: String, value: String, color: Color, modifier: Modi
 @Composable
 private fun PendingCard(
     item: PendingApproval,
+    inFlight: Boolean,
     onAllow: () -> Unit,
     onAlways: () -> Unit,
     onDeny: () -> Unit,
@@ -251,15 +257,19 @@ private fun PendingCard(
             val tagColor = if (item.isHardBlocked) colors.statusDanger else colors.statusReview
             Text(item.request.category.name.lowercase().replaceFirstChar(Char::uppercase), style = MuseHubTextStyles.Control, color = tagColor)
         }
-        val action = if (item.isHardBlocked) {
-            ApprovalRowAction.HardBlocked("Review in ${item.accountName}", onOpenChat, onDeny)
-        } else {
-            ApprovalRowAction.Standard(onAllow, onAlways, onDeny)
+        val action = when (quickActionKind(item)) {
+            ApprovalQuickActionKind.HARD_BLOCKED ->
+                ApprovalRowAction.HardBlocked("Review in ${item.accountName}", onOpenChat, onDeny)
+            ApprovalQuickActionKind.REVIEW_ONLY ->
+                ApprovalRowAction.ReviewOnly("Open in ${item.accountName}", onOpenChat, onDeny)
+            ApprovalQuickActionKind.STANDARD ->
+                ApprovalRowAction.Standard(onAllow, onAlways, onDeny)
         }
         InlineApprovalRow(
             host = item.request.targetHost,
             subtitle = if (item.isHardBlocked) item.reason else requestTargetLine(item.request).ifBlank { item.reason },
             action = action,
+            inFlight = inFlight,
         )
     }
 }

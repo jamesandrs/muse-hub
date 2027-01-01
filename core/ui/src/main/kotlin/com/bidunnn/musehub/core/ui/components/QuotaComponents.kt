@@ -60,6 +60,7 @@ data class QuotaAttributionSheetUi(
     val sourceStatusLabel: String,
     val attributionTierLabel: String,
     val bonusText: String,
+    val bonusStale: Boolean = false,
     val lastSyncedText: String,
     val resetCountdownText: String,
     val resetUtcText: String,
@@ -92,10 +93,10 @@ fun rememberQuotaClockMs(
                     .filterNotNull()
                     .map { it - current }
                     .filter { it > 0L }
-                    .minOrNull() ?: break
+                    .minOrNull()
                 val waitMs = when {
                     reducedMotion -> 60_000L
-                    nearestRemaining <= 3_600_000L -> 1_000L
+                    nearestRemaining != null && nearestRemaining <= 3_600_000L -> 1_000L
                     else -> 60_000L
                 }
                 delay(waitMs)
@@ -150,6 +151,7 @@ fun QuotaAttributionSheet(
     onDismiss: () -> Unit,
     onRefreshClick: (() -> Unit)? = null,
     refreshUnavailableNote: String? = null,
+    statusMessage: String? = null,
 ) {
     val colors = MuseHubTheme.colors
     val tnumControl = MuseHubTextStyles.Control.copy(fontFeatureSettings = "tnum")
@@ -260,6 +262,14 @@ fun QuotaAttributionSheet(
                 }
             }
 
+            if (!statusMessage.isNullOrBlank()) {
+                Text(
+                    text = statusMessage,
+                    style = tnumMeta,
+                    color = colors.textSecondary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             if (onRefreshClick != null) {
                 Box(
                     modifier = Modifier

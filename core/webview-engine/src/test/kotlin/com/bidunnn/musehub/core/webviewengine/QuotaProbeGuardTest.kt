@@ -64,5 +64,16 @@ class QuotaProbeGuardTest {
         assertTrue(
             QuotaProbeGuard.canProbe(true, false, false, false, false, "about:blank") is QuotaRefreshResult.Skipped,
         )
+        assertTrue(
+            QuotaProbeGuard.canProbe(true, false, false, false, false, "https://muse.ai.evil.com/usage") is QuotaRefreshResult.Skipped,
+        )
+    }
+
+    @Test
+    fun acceptsWwwSubdomainOnMuseOrigin() {
+        assertEquals(
+            QuotaRefreshResult.Requested,
+            QuotaProbeGuard.canProbe(true, false, false, false, false, "https://www.muse.ai/chat"),
+        )
     }
 }

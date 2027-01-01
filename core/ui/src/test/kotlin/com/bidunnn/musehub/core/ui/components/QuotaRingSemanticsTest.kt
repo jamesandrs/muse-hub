@@ -37,6 +37,13 @@ class QuotaRingSemanticsTest {
     }
 
     @Test
+    fun staleReadingUsesMutedNeutralRingAndHonestDescription() {
+        val stale = QuotaRingSemantics.resolve("Main", 50, isSleeping = false, isStale = true)
+        assertEquals(QuotaRingTone.NEUTRAL, stale.tone)
+        assertEquals("Main, 50% weekly quota remaining, stale reading", stale.contentDescription)
+    }
+
+    @Test
     fun clampsOutOfRangePercentagesSafely() {
         val high = QuotaRingSemantics.resolve("Main", 140, isSleeping = false)
         assertEquals(100, high.clampedPercent)

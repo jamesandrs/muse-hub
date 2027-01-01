@@ -48,6 +48,7 @@ import com.bidunnn.musehub.core.security.PrivacyWindowHelper
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
 import com.bidunnn.musehub.core.ui.theme.ThemeMode
+import com.bidunnn.musehub.core.ui.theme.isDark
 import com.bidunnn.musehub.core.webviewengine.IsolationSelfTest
 import com.bidunnn.musehub.core.webviewengine.TwoPhaseDeleter
 import com.bidunnn.musehub.core.webviewengine.WebViewCapabilities
@@ -128,11 +129,7 @@ class MainActivity : ComponentActivity() {
             }
 
             val systemDark = isSystemInDarkTheme()
-            val effectiveDark = when (themeMode) {
-                ThemeMode.SYSTEM -> systemDark
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK, ThemeMode.OLED -> true
-            }
+            val effectiveDark = themeMode.isDark(systemDark)
             LaunchedEffect(effectiveDark) {
                 val barStyle = if (effectiveDark) SystemBarStyle.dark(AndroidColor.TRANSPARENT) else SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)

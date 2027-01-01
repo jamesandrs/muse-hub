@@ -21,9 +21,9 @@ class QuotaRolloverEvaluator(
         }
         val sourceStatus = when {
             resetAtUtcMs != null && nowMs >= resetAtUtcMs -> QuotaSourceStatus.AWAITING_RESET_SYNC
-            clamped == null && fetchedAtMs == null -> QuotaSourceStatus.UNAVAILABLE
             clamped == null -> QuotaSourceStatus.UNAVAILABLE
-            fetchedAtMs != null && nowMs - fetchedAtMs > staleAfterMs -> QuotaSourceStatus.STALE
+            fetchedAtMs == null -> QuotaSourceStatus.STALE
+            nowMs - fetchedAtMs > staleAfterMs -> QuotaSourceStatus.STALE
             else -> QuotaSourceStatus.FRESH
         }
         return EvaluatedQuotaStatus(
