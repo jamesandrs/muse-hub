@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
@@ -34,15 +36,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.bidunnn.musehub.core.automation.ApprovalCoordinator
+import com.bidunnn.musehub.core.automation.AppStateTracker
 import com.bidunnn.musehub.core.automation.PendingApprovalStore
-import com.bidunnn.musehub.core.common.quota.QuotaUsageExtractor
 import com.bidunnn.musehub.core.database.AccountDao
-import com.bidunnn.musehub.core.database.QuotaRepository
 import com.bidunnn.musehub.core.security.PrivacyWindowHelper
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
@@ -60,26 +61,21 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var prefs: AppPreferences
     @Inject lateinit var twoPhaseDeleter: TwoPhaseDeleter
     @Inject lateinit var webViewPool: WebViewPool
-    @Inject lateinit var approvalCoordinator: ApprovalCoordinator
+    @Inject lateinit var appStateTracker: AppStateTracker
     @Inject lateinit var pendingApprovalStore: PendingApprovalStore
     @Inject lateinit var accountDao: AccountDao
-    @Inject lateinit var quotaRepository: QuotaRepository
-    @Inject lateinit var quotaExtractor: QuotaUsageExtractor
     @Inject lateinit var notifications: MuseHubNotifications
 
     private var deletionsDrained by mutableStateOf(false)
     private var isolationLabel by mutableStateOf("Run test")
     private var isolationPassed by mutableStateOf<Boolean?>(null)
     private var deepLinkAccountId by mutableStateOf<String?>(null)
-    @Volatile private var hidePreviewsFlag: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         deepLinkAccountId = intent?.getStringExtra(MuseHubNotifications.EXTRA_OPEN_ACCOUNT_ID)
         notifications.ensureChannels()
-        wireAutomationBridge()
-        wireQuotaBridge()
 
         val capabilities = WebViewCapabilities.probe(this)
         lifecycleScope.launch {
@@ -95,9 +91,6 @@ class MainActivity : ComponentActivity() {
                     MuseHubWatchService.syncFromForeground(this@MainActivity, watching)
                 }
             }
-        }
-        lifecycleScope.launch {
-            prefs.hideNotificationPreviews.collect { hidePreviewsFlag = it }
         }
         setContent {
             val themeMode by prefs.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
@@ -181,9 +174,24 @@ class MainActivity : ComponentActivity() {
                             onRunIsolationSelfTest = ::runSelfTest,
                         )
                     }
+                    AndroidView(
+                        modifier = Modifier.size(1.dp),
+                        factory = { ctx -> FrameLayout(ctx).also(webViewPool::setWatchHost) },
+                        onRelease = { webViewPool.setWatchHost(null) },
+                    )
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        appStateTracker.onForeground()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        appStateTracker.onBackground()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -199,26 +207,6 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         webViewPool.onTrimMemory(level)
-    }
-
-    private fun wireAutomationBridge() {
-        webViewPool.onApprovalCard = { req -> approvalCoordinator.handleCardDetected(req) }
-        webViewPool.onApprovalBanner = { id, label -> approvalCoordinator.handleBannerDetected(id, label) }
-        approvalCoordinator.onExecuteInWebView = { id, apId, btn -> webViewPool.executeApprovalDecision(id, apId, btn) }
-        approvalCoordinator.onExpandBannerInWebView = { id, label -> webViewPool.expandApprovalBanner(id, label) }
-        approvalCoordinator.onRescanInWebView = { id -> webViewPool.rescanApprovals(id) }
-        approvalCoordinator.onNotifyPending = { item -> notifications.showPendingApproval(item, hidePreviews = hidePreviewsFlag) }
-    }
-
-    private fun wireQuotaBridge() {
-        webViewPool.onQuotaRawPayload = { accountId, payload ->
-            val reading = quotaExtractor.extract(payload)
-            if (reading != null) {
-                lifecycleScope.launch {
-                    quotaRepository.recordReading(accountId, reading)
-                }
-            }
-        }
     }
 
     private fun runSelfTest() {

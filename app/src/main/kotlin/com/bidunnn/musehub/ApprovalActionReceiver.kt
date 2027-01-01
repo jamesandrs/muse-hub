@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.bidunnn.musehub.core.automation.ApprovalCoordinator
+import com.bidunnn.musehub.core.automation.TriggerSource
 import com.bidunnn.musehub.core.database.ApprovalDecision
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -18,7 +19,7 @@ class ApprovalActionReceiver : BroadcastReceiver() {
         val approvalId = intent.getStringExtra(MuseHubNotifications.EXTRA_APPROVAL_ID) ?: return
         val raw = intent.getStringExtra(MuseHubNotifications.EXTRA_DECISION) ?: return
         val decision = runCatching { ApprovalDecision.valueOf(raw) }.getOrNull() ?: return
-        coordinator.resolveManually(approvalId, decision)
+        coordinator.resolveManually(approvalId, decision, TriggerSource.NOTIFICATION)
         notifications.cancelApproval(approvalId)
     }
 }

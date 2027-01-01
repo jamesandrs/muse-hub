@@ -140,6 +140,7 @@ class WorkspaceViewModel @Inject constructor(
     fun setWatched(account: AccountEntity, watched: Boolean) {
         viewModelScope.launch {
             accountDao.setWatched(account.id, watched)
+            webViewPool.setWatched(account.id, watched)
             if (watched) webViewPool.rescanApprovals(account.id)
         }
     }

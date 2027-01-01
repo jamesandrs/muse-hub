@@ -4,12 +4,18 @@ import android.app.Application
 import androidx.webkit.ProcessGlobalConfig
 import androidx.webkit.WebViewFeature
 import dagger.hilt.android.HiltAndroidApp
+import javax.inject.Inject
 
 @HiltAndroidApp
 class MuseHubApplication : Application() {
+    @Inject lateinit var automationWiring: AutomationWiring
+
     override fun onCreate() {
         configureIsolatedProcessDataDir()
         super.onCreate()
+        if (!getProcessName().contains(":slot")) {
+            automationWiring.wire()
+        }
     }
 
     private fun configureIsolatedProcessDataDir() {

@@ -46,7 +46,7 @@ class MuseHubNotifications @Inject constructor(
         }
         val openPi = PendingIntent.getActivity(context, notifId, openIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val title = if (item.isHardBlocked) "${item.accountName} · Payment locked" else "${item.accountName} · Approval needed"
-        val body = if (hidePreviews) "Open Muse Hub to review" else "${req.category.name}: ${req.host}"
+        val body = if (hidePreviews) "Open Muse Hub to review" else "${req.category.name}: ${req.targetHost}"
 
         val builder = NotificationCompat.Builder(context, CH_APPROVAL)
             .setSmallIcon(R.drawable.ic_stat_muse)

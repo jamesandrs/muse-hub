@@ -185,6 +185,7 @@ class HubViewModel @Inject constructor(
         val nextWatched = !account.isWatched
         viewModelScope.launch {
             accountDao.setWatched(account.id, nextWatched)
+            webViewPool.setWatched(account.id, nextWatched)
             toastManager.show(
                 text = if (nextWatched) "Watching ${account.displayName}" else "Stopped watching ${account.displayName}",
                 severity = ToastSeverity.INFO,

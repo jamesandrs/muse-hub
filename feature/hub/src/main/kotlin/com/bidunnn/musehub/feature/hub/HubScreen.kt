@@ -473,7 +473,7 @@ private fun AccountRow(
                     ApprovalRowAction.Standard(onAllow, onAlways, onDeny)
                 }
                 InlineApprovalRow(
-                    host = pending.request.host,
+                    host = pending.request.targetHost,
                     subtitle = if (pending.isHardBlocked) pending.reason else pending.request.summary.ifBlank { pending.reason },
                     action = action,
                 )

@@ -30,6 +30,7 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.bidunnn.musehub.core.automation.AppStateTracker
 import com.bidunnn.musehub.core.automation.ApprovalBridge
 import com.bidunnn.musehub.core.automation.ApprovalRequest
 import com.bidunnn.musehub.core.automation.ButtonOption
@@ -62,6 +63,7 @@ class WebViewPool @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val downloadWriter: SafDownloadWriter,
     private val clock: Clock,
+    private val appStateTracker: AppStateTracker,
 ) {
     private data class Entry(
         val accountId: String,
@@ -70,6 +72,7 @@ class WebViewPool @Inject constructor(
         val webView: WebView,
         var state: WarmSlotState,
         var activeDownloads: Int = 0,
+        var isWatched: Boolean = false,
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -103,6 +106,7 @@ class WebViewPool @Inject constructor(
     var onFileChooser: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean)? = null
     var shouldBlockEgress: ((accountId: String) -> Boolean)? = null
     var onApprovalCard: ((ApprovalRequest) -> Unit)? = null
+    var onApprovalCardGone: ((accountId: String, approvalId: String) -> Unit)? = null
     var onApprovalBanner: ((accountId: String, label: String) -> Unit)? = null
     var quotaProbeSelectors: QuotaProbeSelectors = QuotaProbeSelectors()
     var onQuotaRawPayload: ((accountId: String, payload: QuotaRawPayload) -> Unit)? = null
@@ -118,6 +122,7 @@ class WebViewPool @Inject constructor(
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return null
         val now = System.currentTimeMillis()
         entries[account.id]?.let { existing ->
+            (existing.webView.parent as? ViewGroup)?.removeView(existing.webView)
             existing.wrapper.baseContext = hostContext
             existing.webView.setBackgroundColor(canvasColorInt)
             applyDarkening(existing.webView, isDark)
@@ -154,7 +159,9 @@ class WebViewPool @Inject constructor(
             webView = webView,
             accountId = account.id,
             isWatched = account.isWatched,
+            appStateProvider = { appStateTracker.isForeground },
             onCardDetected = { req -> mainHandler.post { onApprovalCard?.invoke(req) } },
+            onCardGone = { _, id -> mainHandler.post { onApprovalCardGone?.invoke(account.id, id) } },
             onBannerDetected = { id, label -> mainHandler.post { onApprovalBanner?.invoke(id, label) } },
         )
         BlobDownloadBridge.attachBeforeFirstLoad(
@@ -198,6 +205,7 @@ class WebViewPool @Inject constructor(
             wrapper = wrapper,
             webView = webView,
             state = WarmSlotState(account.id, now, isVisible = true, isPinnedKeepAlive = account.isPinnedKeepAlive),
+            isWatched = account.isWatched,
         )
         trimIfNeeded()
         publishWarmIds()
@@ -243,8 +251,59 @@ class WebViewPool @Inject constructor(
     }
 
     @UiThread
-    fun executeApprovalDecision(accountId: String, approvalId: String, button: ButtonOption) {
-        mainHandler.post { entries[accountId]?.let { ApprovalBridge.executeDecision(it.webView, approvalId, button) } }
+    fun executeApprovalDecision(accountId: String, approvalId: String, button: ButtonOption, onResult: (Boolean) -> Unit) {
+        mainHandler.post {
+            val entry = entries[accountId]
+            if (entry == null) onResult(false) else ApprovalBridge.executeDecision(entry.webView, approvalId, button, onResult)
+        }
+    }
+
+    @UiThread
+    fun setWatched(accountId: String, watched: Boolean) {
+        entries[accountId]?.isWatched = watched
+        mainHandler.post {
+            val entry = entries[accountId] ?: return@post
+            entry.isWatched = watched
+            ApprovalBridge.updateWatched(entry.webView, watched)
+            if (watched) {
+                ApprovalBridge.rescan(entry.webView)
+                if (entry.webView.parent == null) attachDetachedWatchedToHost()
+            }
+        }
+    }
+
+    @UiThread
+    fun heartbeatApprovalWatch(accountId: String) {
+        mainHandler.post {
+            entries[accountId]?.let { entry ->
+                entry.webView.onResume()
+                entry.webView.resumeTimers()
+                ApprovalBridge.heartbeat(entry.webView)
+            }
+        }
+    }
+
+    private var watchHost: ViewGroup? = null
+
+    @UiThread
+    fun setWatchHost(container: ViewGroup?) {
+        watchHost = container
+        if (container != null) attachDetachedWatchedToHost()
+    }
+
+    @UiThread
+    private fun attachDetachedWatchedToHost() {
+        val host = watchHost ?: return
+        entries.values.forEach { entry ->
+            if (!entry.isWatched) return@forEach
+            val wv = entry.webView
+            if (wv.parent == null) {
+                host.addView(
+                    wv,
+                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+                )
+            }
+        }
     }
 
     @UiThread
@@ -297,6 +356,7 @@ class WebViewPool @Inject constructor(
         entry.wrapper.baseContext = appContext
         saveSnapshot(accountId, entry.webView)
         flushCookies(entry.webView)
+        mainHandler.post { attachDetachedWatchedToHost() }
     }
 
     @UiThread
