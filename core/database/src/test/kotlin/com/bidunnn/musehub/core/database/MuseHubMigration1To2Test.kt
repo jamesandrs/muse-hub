@@ -101,7 +101,7 @@ class MuseHubMigration1To2Test {
             ApplicationProvider.getApplicationContext(),
             MuseHubDatabase::class.java,
             dbName,
-        ).addMigrations(MuseHubMigrations.MIGRATION_1_2)
+        ).addMigrations(MuseHubMigrations.MIGRATION_1_2, MuseHubMigrations.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         assertNotNull(roomDb.quotaDao())
