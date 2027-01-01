@@ -48,7 +48,7 @@ object SpoofScriptBuilder {
         sb.append("def(screen,\"width\",${config.screenWidth});def(screen,\"height\",${config.screenHeight});")
         sb.append("def(window,\"devicePixelRatio\",${config.devicePixelRatio});")
         sb.append("var brands=[{brand:\"Chromium\",version:\"138\"},{brand:\"Google Chrome\",version:\"138\"},{brand:\"Not)A;Brand\",version:\"24\"}];")
-        sb.append("var uad={brands:brands,mobile:$chMobile,platform:$chPlatJson,getHighEntropyValues:function(){return Promise.resolve({brands:brands,mobile:$chMobile,platform:$chPlatJson,platformVersion:\"15.0.0\",fullVersionList:brands});}};")
+        sb.append("var uad={brands:brands,mobile:$chMobile,platform:$chPlatJson,getHighEntropyValues:function(hints){var o={architecture:\"arm64\",bitness:\"64\",brands:brands,fullVersionList:brands,mobile:$chMobile,model:\"Pixel 9 Pro\",platform:$chPlatJson,platformVersion:\"15.0.0\",uaFullVersion:\"138.0.0.0\",wow64:false};return Promise.resolve(o);}};")
         sb.append("def(navigator,\"userAgentData\",uad);")
         if (config.spoofLanguage) {
             sb.append("def(navigator,\"language\",${jsStr(primaryLang)});")

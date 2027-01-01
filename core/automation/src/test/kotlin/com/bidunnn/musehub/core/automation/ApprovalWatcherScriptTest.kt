@@ -32,11 +32,13 @@ class ApprovalWatcherScriptTest {
         assertTrue(js.contains("__mhSetWatched"))
         assertTrue(js.contains("__mhHeartbeat"))
         assertTrue(js.contains("__mhSetWatched(true)"))
-        assertTrue(js.contains("realVisibility"))
+        assertTrue("visibilityState must stay in payload", js.contains("visibilityState:document.visibilityState"))
+        assertFalse("document visibility override must be gone", js.contains("Object.defineProperty(document,\"visibilityState\""))
+        assertFalse("realVisibility helper must be gone", js.contains("realVisibility"))
 
         val unwatched = ApprovalWatcherScript.build(isWatched = false)
         assertTrue("Runtime API must still exist when unwatched", unwatched.contains("__mhSetWatched"))
-        assertFalse("Unwatched must not call startup visibility patch", unwatched.contains("__mhSetWatched(true)"))
+        assertFalse("Unwatched must not call startup watched toggle", unwatched.contains("__mhSetWatched(true)"))
     }
 
     @Test fun emitsStructuredFieldsWithoutContentOrLegacyFallbackIds() {

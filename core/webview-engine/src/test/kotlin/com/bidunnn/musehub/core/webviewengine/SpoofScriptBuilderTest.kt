@@ -66,4 +66,18 @@ class SpoofScriptBuilderTest {
         assertFalse("host filtering must be absent when relay-only is off", js.contains("typ host"))
         assertTrue(js.contains("__mhTunnelVerified"))
     }
+
+    @Test fun highEntropyValuesReturnFullCoherentObject() {
+        val cfg = SpoofConfig.forRegion(jp)
+        val js = SpoofScriptBuilder.build(cfg, jp, sessionSeed = 42L)
+        assertTrue(js.contains("architecture"))
+        assertTrue(js.contains("bitness"))
+        assertTrue(js.contains("model"))
+        assertTrue(js.contains("platformVersion"))
+        assertTrue(js.contains("uaFullVersion"))
+        assertTrue(js.contains("wow64"))
+        assertTrue(js.contains("arm64"))
+        assertTrue(js.contains("Pixel 9 Pro"))
+        assertTrue(js.contains("138.0.0.0"))
+    }
 }

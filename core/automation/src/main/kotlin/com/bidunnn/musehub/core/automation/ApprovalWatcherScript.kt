@@ -37,21 +37,7 @@ var DEL_RE=/(permanently delete|permanent delete|delete account|delete repositor
 var BANNER_RE=/\b(Review|Needs review|Approvals|perlu ditinjau)\b/i;
 var LABELS=["action","account","branch or ref","repository owner","repository","file path","commit","perpage"];
 var ACCOUNT_SALT="$accountSalt";
-var _origVis=null,_origHidden=null;
-try{_origVis=Object.getOwnPropertyDescriptor(Document.prototype,"visibilityState")||Object.getOwnPropertyDescriptor(document,"visibilityState");}catch(e){}
-try{_origHidden=Object.getOwnPropertyDescriptor(Document.prototype,"hidden")||Object.getOwnPropertyDescriptor(document,"hidden");}catch(e){}
-function realVisibility(){try{if(_origVis&&_origVis.get){return _origVis.get.call(document);}}catch(e){}return document.visibilityState;}
-window.__mhSetWatched=function(enabled){
-  try{
-    if(enabled){
-      Object.defineProperty(document,"visibilityState",{get:function(){return "visible";},configurable:true});
-      Object.defineProperty(document,"hidden",{get:function(){return false;},configurable:true});
-    }else{
-      if(_origVis){Object.defineProperty(document,"visibilityState",_origVis);}else{try{delete document.visibilityState;}catch(e){}}
-      if(_origHidden){Object.defineProperty(document,"hidden",_origHidden);}else{try{delete document.hidden;}catch(e){}}
-    }
-  }catch(e){}
-};
+window.__mhSetWatched=function(enabled){window.__mhWatched=!!enabled;};
 $watchedStartup
 function containsWord(lower,needle){var from=0;while(true){var pos=lower.indexOf(needle,from);if(pos<0)return false;var end=pos+needle.length;var beforeOk=pos===0||!/[a-z0-9]/.test(lower.charAt(pos-1));var afterOk=end>=lower.length||!/[a-z0-9]/.test(lower.charAt(end));if(beforeOk&&afterOk)return true;from=pos+1;}}
 function isConnectorRead(t){var lower=(t||"").toLowerCase();var r=false;for(var i=0;i<READ_VERBS.length;i++){if(containsWord(lower,READ_VERBS[i])){r=true;break;}}if(!r)return false;var s=false;for(var j=0;j<SERVICE_NOUNS.length;j++){if(containsWord(lower,SERVICE_NOUNS[j])){s=true;break;}}if(!s)return false;for(var k=0;k<WRITE_VERBS.length;k++){if(containsWord(lower,WRITE_VERBS[k]))return false;}return true;}
@@ -214,7 +200,7 @@ function scan(trigger){
         type:"card",id:id,strategy:strategy,fields:fields,title:title,
         summary:safeSummary(fields)||noContentText(el),
         buttons:btns,buttonLabels:labels,trigger:trigger,
-        visibilityState:realVisibility(),queuePosition:i+1,queueTotal:count,
+        visibilityState:document.visibilityState,queuePosition:i+1,queueTotal:count,
         checkout:PAY_RE.test(safeText),del:DEL_RE.test(safeText)
       }));
     }

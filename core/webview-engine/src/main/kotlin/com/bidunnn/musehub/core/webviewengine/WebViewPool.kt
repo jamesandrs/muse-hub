@@ -139,10 +139,12 @@ class WebViewPool @Inject constructor(
             WebView.setWebContentsDebuggingEnabled(true)
         }
         val wrapper = MutableContextWrapper(hostContext)
+        val region0 = regionRegistry.findById(account.regionPresetId) ?: regionRegistry.allRegions().first()
+        val spoofCfg0 = runCatching { json.decodeFromString<SpoofConfig>(account.spoofConfigJson) }.getOrNull() ?: SpoofConfig.forRegion(region0)
         val webView = WebView(wrapper).apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setBackgroundColor(canvasColorInt)
-            configureDefaults(this)
+            configureDefaults(this, spoofCfg0)
             applyDarkening(this, isDark)
         }
         val profile = ProfileStore.getInstance().getOrCreateProfile(account.profileKey)
@@ -151,9 +153,7 @@ class WebViewPool @Inject constructor(
         profile.cookieManager.setAcceptThirdPartyCookies(webView, true)
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            val region = regionRegistry.findById(account.regionPresetId) ?: regionRegistry.allRegions().first()
-            val spoofCfg = runCatching { json.decodeFromString<SpoofConfig>(account.spoofConfigJson) }.getOrNull() ?: SpoofConfig.forRegion(region)
-            val spoofJs = SpoofScriptBuilder.build(spoofCfg, region, account.id.hashCode().toLong())
+            val spoofJs = SpoofScriptBuilder.build(spoofCfg0, region0, account.id.hashCode().toLong())
             if (spoofJs.isNotEmpty()) {
                 WebViewCompat.addDocumentStartJavaScript(webView, spoofJs, setOf("https://muse.ai", "https://*.muse.ai"))
             }
@@ -489,9 +489,10 @@ class WebViewPool @Inject constructor(
             _loadingProgress.value = _loadingProgress.value.toMutableMap().apply { put(accountId, 100) }
             _currentUrls.value = _currentUrls.value.toMutableMap().apply { put(accountId, url) }
             profile.cookieManager.flush()
-            val isMuse = url.startsWith("https://muse.ai")
+            val isMuse = MuseOrigin.isMuseUrl(url)
             if (isMuse) onUrlChanged?.invoke(accountId, url)
-            val cookies = profile.cookieManager.getCookie("https://muse.ai")
+            val cookieUrl = if (isMuse) url else "https://muse.ai"
+            val cookies = profile.cookieManager.getCookie(cookieUrl)
             val cookieAuth = CookieAuthProbe.evaluateCookieHeader(cookies)
             if (isMuse) {
                 ApprovalBridge.rescan(view)
@@ -648,7 +649,7 @@ class WebViewPool @Inject constructor(
         }
     }
 
-    private fun configureDefaults(webView: WebView) {
+    private fun configureDefaults(webView: WebView, spoofConfig: SpoofConfig) {
         val s = webView.settings
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
@@ -658,7 +659,11 @@ class WebViewPool @Inject constructor(
         s.setSupportMultipleWindows(true)
         s.javaScriptCanOpenWindowsAutomatically = true
         s.mediaPlaybackRequiresUserGesture = false
-        s.userAgentString = s.userAgentString.replace("; wv", "")
+        s.userAgentString = if (spoofConfig.enabled) {
+            spoofConfig.userAgent.replace("; wv", "")
+        } else {
+            s.userAgentString.replace("; wv", "")
+        }
     }
 
     private fun applyDarkening(webView: WebView, isDark: Boolean) {
