@@ -21,11 +21,11 @@ object HardSafetyGuard {
         if (request.isPermanentDelete) {
             return "Hard Safety Guard: permanent deletion detected"
         }
-        val host = request.host.trim().lowercase()
+        val host = request.targetHost.trim().lowercase()
         if (paymentHosts.any { host == it || host.endsWith(".$it") }) {
             return "Hard Safety Guard: payment host $host requires manual review"
         }
-        val text = request.summary
+        val text = listOf(request.summary, request.toolAction).filter { it.isNotBlank() }.joinToString(" ")
         if (paymentKeywords.containsMatchIn(text) || pricePattern.containsMatchIn(text)) {
             return "Hard Safety Guard: payment or billing action requires manual review"
         }

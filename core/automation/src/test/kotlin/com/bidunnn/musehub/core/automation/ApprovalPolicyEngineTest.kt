@@ -14,7 +14,7 @@ class ApprovalPolicyEngineTest {
     private fun req(
         id: String = "ap_1",
         category: ApprovalCategory = ApprovalCategory.UPLOAD,
-        host: String = "docs.google.com",
+        targetHost: String = "docs.google.com",
         summary: String = "Upload 2 files",
         buttons: List<ButtonOption> = listOf(ButtonOption.ALLOW_ONCE, ButtonOption.ALWAYS_ALLOW),
         hasCheckoutFlag: Boolean = false,
@@ -23,7 +23,7 @@ class ApprovalPolicyEngineTest {
         approvalId = id,
         accountId = "acc_1",
         category = category,
-        host = host,
+        targetHost = targetHost,
         summary = summary,
         availableButtons = buttons,
         isCheckoutOrPurchase = hasCheckoutFlag,
@@ -48,8 +48,8 @@ class ApprovalPolicyEngineTest {
         }
         assertTrue(ApprovalPolicyEngine.evaluate(req(hasCheckoutFlag = true), AutoApproveLevel.L3_AUTO, emptyList()) is DecisionOutcome.HardBlocked)
         assertTrue(ApprovalPolicyEngine.evaluate(req(hasDeleteFlag = true), AutoApproveLevel.L3_AUTO, emptyList()) is DecisionOutcome.HardBlocked)
-        assertTrue(ApprovalPolicyEngine.evaluate(req(category = ApprovalCategory.ACTION, host = "stripe.com", summary = "Pay $49.00 via Link by Stripe"), AutoApproveLevel.L3_AUTO, emptyList()) is DecisionOutcome.HardBlocked)
-        assertTrue(ApprovalPolicyEngine.evaluate(req(category = ApprovalCategory.ACTION, host = "aws.amazon.com", summary = "Permanently delete S3 bucket"), AutoApproveLevel.L3_AUTO, emptyList()) is DecisionOutcome.HardBlocked)
+        assertTrue(ApprovalPolicyEngine.evaluate(req(category = ApprovalCategory.ACTION, targetHost = "stripe.com", summary = "Pay $49.00 via Link by Stripe"), AutoApproveLevel.L3_AUTO, emptyList()) is DecisionOutcome.HardBlocked)
+        assertTrue(ApprovalPolicyEngine.evaluate(req(category = ApprovalCategory.ACTION, targetHost = "aws.amazon.com", summary = "Permanently delete S3 bucket"), AutoApproveLevel.L3_AUTO, emptyList()) is DecisionOutcome.HardBlocked)
     }
 
     @Test fun respectsL0AndL1NotificationOnlyBehavior() {
@@ -64,16 +64,16 @@ class ApprovalPolicyEngineTest {
 
     @Test fun enforcesExactAndSubdomainTrustAndRejectsLookalikesOnL2() {
         val exactRule = listOf(rule("google.com", subdomains = false))
-        assertTrue(ApprovalPolicyEngine.evaluate(req(host = "google.com"), AutoApproveLevel.L2_TRUST, exactRule) is DecisionOutcome.AutoApprove)
-        assertTrue(ApprovalPolicyEngine.evaluate(req(host = "docs.google.com"), AutoApproveLevel.L2_TRUST, exactRule) is DecisionOutcome.NotifyOnly)
+        assertTrue(ApprovalPolicyEngine.evaluate(req(targetHost = "google.com"), AutoApproveLevel.L2_TRUST, exactRule) is DecisionOutcome.AutoApprove)
+        assertTrue(ApprovalPolicyEngine.evaluate(req(targetHost = "docs.google.com"), AutoApproveLevel.L2_TRUST, exactRule) is DecisionOutcome.NotifyOnly)
 
         val subRule = listOf(rule("google.com", subdomains = true))
-        assertTrue(ApprovalPolicyEngine.evaluate(req(host = "docs.google.com"), AutoApproveLevel.L2_TRUST, subRule) is DecisionOutcome.AutoApprove)
-        assertTrue(ApprovalPolicyEngine.evaluate(req(host = "evilgoogle.com"), AutoApproveLevel.L2_TRUST, subRule) is DecisionOutcome.NotifyOnly)
-        assertTrue(ApprovalPolicyEngine.evaluate(req(host = "google.com.evil.com"), AutoApproveLevel.L2_TRUST, subRule) is DecisionOutcome.NotifyOnly)
+        assertTrue(ApprovalPolicyEngine.evaluate(req(targetHost = "docs.google.com"), AutoApproveLevel.L2_TRUST, subRule) is DecisionOutcome.AutoApprove)
+        assertTrue(ApprovalPolicyEngine.evaluate(req(targetHost = "evilgoogle.com"), AutoApproveLevel.L2_TRUST, subRule) is DecisionOutcome.NotifyOnly)
+        assertTrue(ApprovalPolicyEngine.evaluate(req(targetHost = "google.com.evil.com"), AutoApproveLevel.L2_TRUST, subRule) is DecisionOutcome.NotifyOnly)
 
         val denyRule = listOf(rule("docs.google.com", decision = ApprovalDecision.DENY))
-        assertTrue(ApprovalPolicyEngine.evaluate(req(host = "docs.google.com"), AutoApproveLevel.L2_TRUST, denyRule) is DecisionOutcome.AutoDeny)
+        assertTrue(ApprovalPolicyEngine.evaluate(req(targetHost = "docs.google.com"), AutoApproveLevel.L2_TRUST, denyRule) is DecisionOutcome.AutoDeny)
     }
 
     @Test fun l3PrefersAlwaysRecipientThenAlwaysAllowThenAllowOnce() {
@@ -89,24 +89,55 @@ class ApprovalPolicyEngineTest {
 
     @Test fun connectorReadParticipatesInL2TrustAndL3Auto() {
         val l2 = ApprovalPolicyEngine.evaluate(
-            req(category = ApprovalCategory.CONNECTOR_READ, host = "github.com", summary = "List issues on GitHub? Allow Deny"),
+            req(category = ApprovalCategory.CONNECTOR_READ, targetHost = "github.com", summary = "List issues on GitHub? Allow Deny"),
             AutoApproveLevel.L2_TRUST,
             listOf(rule("github.com", category = ApprovalCategory.CONNECTOR_READ)),
         )
         assertTrue(l2 is DecisionOutcome.AutoApprove)
 
         val l2Untrusted = ApprovalPolicyEngine.evaluate(
-            req(category = ApprovalCategory.CONNECTOR_READ, host = "github.com"),
+            req(category = ApprovalCategory.CONNECTOR_READ, targetHost = "github.com"),
             AutoApproveLevel.L2_TRUST,
             emptyList(),
         )
         assertTrue(l2Untrusted is DecisionOutcome.NotifyOnly)
 
         val l3 = ApprovalPolicyEngine.evaluate(
-            req(category = ApprovalCategory.CONNECTOR_READ, host = "github.com"),
+            req(category = ApprovalCategory.CONNECTOR_READ, targetHost = "github.com"),
             AutoApproveLevel.L3_AUTO,
             emptyList(),
         )
         assertTrue(l3 is DecisionOutcome.AutoApprove)
+    }
+
+    @Test fun deleteGithubFileAutoApprovesAtL3WhileIrreversibleAndPaymentStayBlocked() {
+        val deleteFile = req(
+            category = ApprovalCategory.ACTION,
+            targetHost = "github.com",
+            summary = "Delete a GitHub file · jamesandrs/9router-rs · main · docs/DEVICE-AB.md",
+        ).copy(toolAction = "Delete a GitHub file")
+        assertTrue(
+            "Delete a GitHub file is a reversible git action",
+            ApprovalPolicyEngine.evaluate(deleteFile, AutoApproveLevel.L3_AUTO, emptyList()) is DecisionOutcome.AutoApprove,
+        )
+
+        listOf(
+            "Permanently delete repository",
+            "delete account",
+            "drop database",
+            "delete s3 bucket",
+            "Complete checkout for order",
+            "Pay $49.00 with Stripe",
+        ).forEach { action ->
+            val blocked = req(
+                category = ApprovalCategory.ACTION,
+                targetHost = "github.com",
+                summary = action,
+            ).copy(toolAction = action)
+            assertTrue(
+                "Expected hard block at L3 for: $action",
+                ApprovalPolicyEngine.evaluate(blocked, AutoApproveLevel.L3_AUTO, emptyList()) is DecisionOutcome.HardBlocked,
+            )
+        }
     }
 }

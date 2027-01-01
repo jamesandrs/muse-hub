@@ -45,7 +45,7 @@ object ApprovalBridge {
                             approvalId = id,
                             accountId = accountId,
                             category = cat,
-                            host = obj.optString("host", "muse.ai"),
+                            targetHost = obj.optString("host", "muse.ai"),
                             summary = obj.optString("summary"),
                             availableButtons = buttons.distinct(),
                             isCheckoutOrPurchase = obj.optBoolean("checkout", false),

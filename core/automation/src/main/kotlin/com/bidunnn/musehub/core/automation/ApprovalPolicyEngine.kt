@@ -13,7 +13,7 @@ object ApprovalPolicyEngine {
         // Step 1: Hard Safety Guard can NEVER be bypassed at any tier
         HardSafetyGuard.blockReason(request)?.let { return DecisionOutcome.HardBlocked(it) }
 
-        val host = request.host.trim().lowercase()
+        val host = request.targetHost.trim().lowercase()
         val matchingRules = rules.filter { r ->
             r.accountId == request.accountId &&
                 r.category == request.category &&
