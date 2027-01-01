@@ -26,7 +26,6 @@ class TunnelManager @Inject constructor(
     private val warpIdentityManager: WarpIdentityManager,
     private val bindingStore: ProfileNetworkBindingStore,
     private val accountDao: AccountDao,
-    private val coordinator: VpnTunnelCoordinator,
 ) {
     private val registry = SupportedRegionRegistry.loadBundled()
     private val relays = linkedMapOf<String, LocalProxyRelay>()
@@ -82,14 +81,20 @@ class TunnelManager @Inject constructor(
         targetCountry: String,
         allowAnySupported: Boolean,
     ): TunnelConnectResult {
-        val target = validateTargetOrBlocked(accountId, targetCountry) ?: return TunnelConnectResult.Started(TunnelState.Idle)
+        val checkedTarget = ExitVerificationGate.validateTarget(targetCountry, registry)
+        if (checkedTarget is AppResult.Failure) {
+            val blocked = TunnelState.FailedBlocked(targetCountry.trim().uppercase(), null, checkedTarget.error.message)
+            updateState(accountId, blocked)
+            return TunnelConnectResult.Started(blocked)
+        }
+        val target = (checkedTarget as AppResult.Success).value
         val profiles = loadProfiles()
         val requestedBase = profiles.firstOrNull { it.accountId == accountId }
             ?: TunnelProfile(accountId, accountId, null, fileName, target, null, com.bidunnn.musehub.core.database.VpnConflictPolicy.ASK_ON_CONFLICT)
         val bindingNow = bindingStore.loadActiveConf(accountId)
         val bindingConfigId = if (bindingNow is AppResult.Success) bindingNow.value?.configId else null
         val requested = requestedBase.copy(configId = bindingConfigId ?: requestedBase.configId)
-        val plan = coordinator.planConnect(requested, profiles, activeTunnel, VpnTunnelMode.SINGLE_VPN_SERVICE)
+        val plan = VpnTunnelCoordinator.planConnect(requested, profiles, activeTunnel, VpnTunnelMode.SINGLE_VPN_SERVICE)
         return when (plan) {
             is TunnelConnectPlan.ReuseActive -> {
                 attachSubscriber(accountId)
@@ -111,6 +116,9 @@ class TunnelManager @Inject constructor(
                         updateState(old, TunnelState.FailedBlocked(expected.uppercase(), null, oldReason))
                     }
                     wireGuardEngine.stop()
+                    activeTunnel = null
+                    _activeProxyEndpoint.value = null
+                    activeProxyAccountId = null
                 }
                 startWireGuardGroup(plan, accountId, confText, target, allowAnySupported)
             }
@@ -121,13 +129,17 @@ class TunnelManager @Inject constructor(
         }
     }
 
-    private suspend fun validateTargetOrBlocked(accountId: String, targetRegionCode: String): String? {
-        val checked = ExitVerificationGate.validateTarget(targetRegionCode, registry)
-        if (checked is AppResult.Failure) {
-            updateState(accountId, TunnelState.FailedBlocked(targetRegionCode.trim().uppercase(), null, checked.error.message))
-            return null
+    private suspend fun failCloseReplaced(plan: TunnelConnectPlan.StartTunnel, requestedDisplayName: String, target: String) {
+        if (!plan.replacesActive) return
+        val oldReason = "Tunnel switched to $requestedDisplayName — fail-closed, 0 B leaked"
+        activeTunnel?.subscribers?.minus(plan.subscribers)?.forEach { old ->
+            val expected = activeTunnel?.regionPresetId?.let { rid -> registry.findById(rid)?.countryCode ?: rid } ?: target
+            updateState(old, TunnelState.FailedBlocked(expected.uppercase(), null, oldReason))
         }
-        return (checked as AppResult.Success).value
+        wireGuardEngine.stop()
+        activeTunnel = null
+        _activeProxyEndpoint.value = null
+        activeProxyAccountId = null
     }
 
     private suspend fun startWireGuardGroup(
@@ -155,7 +167,9 @@ class TunnelManager @Inject constructor(
                     onState = { s -> plan.subscribers.forEach { updateState(it, s) } },
                 )
                 plan.subscribers.forEach { updateState(it, next) }
-                activeTunnel = ActiveTunnel(plan.configId, plan.regionPresetId, plan.subscribers)
+                if (next is TunnelState.VerifiedConnected) {
+                    activeTunnel = ActiveTunnel(plan.configId, plan.regionPresetId, plan.subscribers)
+                }
                 TunnelConnectResult.Started(next)
             }
         }
@@ -170,7 +184,7 @@ class TunnelManager @Inject constructor(
         val profiles = loadProfiles()
         val requested = profiles.firstOrNull { it.accountId == accountId }
             ?: TunnelProfile(accountId, accountId, null, null, config.targetRegionCode, null, com.bidunnn.musehub.core.database.VpnConflictPolicy.ASK_ON_CONFLICT)
-        val plan = coordinator.planConnect(requested, profiles, activeTunnel, VpnTunnelMode.SINGLE_VPN_SERVICE)
+        val plan = VpnTunnelCoordinator.planConnect(requested, profiles, activeTunnel, VpnTunnelMode.SINGLE_VPN_SERVICE)
         return when (plan) {
             is TunnelConnectPlan.ReuseActive -> {
                 attachSubscriber(accountId)
@@ -191,11 +205,17 @@ class TunnelManager @Inject constructor(
     }
 
     suspend fun requestAutoWarpConnect(accountId: String, targetCountry: String, requireExactRegion: Boolean = false): TunnelConnectResult {
-        val target = validateTargetOrBlocked(accountId, targetCountry) ?: return TunnelConnectResult.Started(TunnelState.Idle)
+        val checkedTarget = ExitVerificationGate.validateTarget(targetCountry, registry)
+        if (checkedTarget is AppResult.Failure) {
+            val blocked = TunnelState.FailedBlocked(targetCountry.trim().uppercase(), null, checkedTarget.error.message)
+            updateState(accountId, blocked)
+            return TunnelConnectResult.Started(blocked)
+        }
+        val target = (checkedTarget as AppResult.Success).value
         val profiles = loadProfiles()
         val requested = profiles.firstOrNull { it.accountId == accountId }
             ?: TunnelProfile(accountId, accountId, "warp:$accountId", null, target, null, com.bidunnn.musehub.core.database.VpnConflictPolicy.ASK_ON_CONFLICT)
-        val plan = coordinator.planConnect(requested, profiles, activeTunnel, VpnTunnelMode.SINGLE_VPN_SERVICE)
+        val plan = VpnTunnelCoordinator.planConnect(requested, profiles, activeTunnel, VpnTunnelMode.SINGLE_VPN_SERVICE)
         return when (plan) {
             is TunnelConnectPlan.ReuseActive -> {
                 attachSubscriber(accountId)
@@ -207,7 +227,10 @@ class TunnelManager @Inject constructor(
                 _pendingConflict.value = plan.conflict
                 TunnelConnectResult.Conflict
             }
-            is TunnelConnectPlan.StartTunnel -> startWarpGroup(plan, accountId, target, requireExactRegion)
+            is TunnelConnectPlan.StartTunnel -> {
+                failCloseReplaced(plan, requested.displayName, target)
+                startWarpGroup(plan, accountId, target, requireExactRegion)
+            }
             is TunnelConnectPlan.SlotLoopback -> {
                 slotModeActive = true
                 TunnelConnectResult.Started(TunnelState.Idle)
@@ -262,7 +285,7 @@ class TunnelManager @Inject constructor(
         val profiles = loadProfiles()
         val requested = profiles.firstOrNull { it.accountId == conflict.requestedAccountId } ?: return
         val active = activeTunnel ?: return
-        val resolved = coordinator.planDecision(decision, conflict, requested, profiles, active)
+        val resolved = VpnTunnelCoordinator.planDecision(decision, conflict, requested, profiles, active)
         _pendingConflict.value = null
         when (resolved) {
             is TunnelDecision.Switch -> {
@@ -271,10 +294,9 @@ class TunnelManager @Inject constructor(
                     updateState(old, TunnelState.FailedBlocked(expected.uppercase(), null, resolved.oldReason))
                 }
                 wireGuardEngine.stop()
-                if (activeProxyAccountId != null) {
-                    _activeProxyEndpoint.value = null
-                    activeProxyAccountId = null
-                }
+                activeTunnel = null
+                _activeProxyEndpoint.value = null
+                activeProxyAccountId = null
                 val binding = bindingStore.loadActiveConf(conflict.requestedAccountId)
                 val bindingValue = if (binding is AppResult.Success) binding.value else null
                 val confText = bindingValue?.confText
@@ -282,6 +304,16 @@ class TunnelManager @Inject constructor(
                     val started = requestWireGuardConnect(
                         conflict.requestedAccountId, confText, bindingValue?.fileName ?: "wireguard.conf",
                         conflict.requestedRegionPresetId, allowAnySupported = false,
+                    )
+                    if (started is TunnelConnectResult.Started && started.state is TunnelState.VerifiedConnected) {
+                        resolved.newSubscribers.forEach { updateState(it, started.state) }
+                        activeTunnel = ActiveTunnel(resolved.newConfigId, resolved.newRegionPresetId, resolved.newSubscribers)
+                    }
+                } else {
+                    val started = requestAutoWarpConnect(
+                        conflict.requestedAccountId,
+                        conflict.requestedRegionPresetId,
+                        requireExactRegion = true,
                     )
                     if (started is TunnelConnectResult.Started && started.state is TunnelState.VerifiedConnected) {
                         resolved.newSubscribers.forEach { updateState(it, started.state) }

@@ -227,6 +227,7 @@ class NetworkViewModel @Inject constructor(
                     acting = account,
                     affected = plan.affected,
                     applyAll = {
+                        val wasActive = plan.affected.any { states.value[it.accountId] is TunnelState.VerifiedConnected }
                         plan.affected.forEach { p ->
                             val acc = accountDao.getById(p.accountId) ?: return@forEach
                             accountDao.upsert(acc.copy(regionPresetId = preset.id))
@@ -234,13 +235,23 @@ class NetworkViewModel @Inject constructor(
                                 tunnelDao.upsert(cfg.copy(targetRegionCode = preset.countryCode))
                             }
                         }
-                        if (states.value[account.id] is TunnelState.VerifiedConnected) retryTunnel(account)
+                        if (wasActive) {
+                            plan.affected.forEach { p -> tunnelManager.stopAccount(p.accountId) }
+                            val updated = accountDao.getById(account.id)
+                            if (updated != null) retryTunnel(updated)
+                        }
                     },
                     clone = {
+                        val wasActive = states.value[account.id] is TunnelState.VerifiedConnected
                         bindingStore.cloneConfToSeparateConfig(account.id)
                         accountDao.upsert(account.copy(regionPresetId = preset.id))
                         configs.value.filter { it.accountId == account.id }.forEach { cfg ->
                             tunnelDao.upsert(cfg.copy(targetRegionCode = preset.countryCode))
+                        }
+                        if (wasActive) {
+                            tunnelManager.stopAccount(account.id)
+                            val updated = accountDao.getById(account.id)
+                            if (updated != null) retryTunnel(updated)
                         }
                     },
                 )
@@ -420,12 +431,14 @@ class NetworkViewModel @Inject constructor(
                     applyAll = {
                         val cid = sharedConfigId ?: TunnelConfigIdentity.newConfigId()
                         plan.affected.forEach { p -> bindingStore.saveConf(p.accountId, fileName, confText, configId = cid) }
+                        plan.affected.forEach { p -> tunnelManager.stopAccount(p.accountId) }
                         startWireGuardFlow(account, confText, fileName)
                     },
                     clone = {
                         val cloned = bindingStore.cloneConfToSeparateConfig(account.id)
                         val newId = (cloned as? AppResult.Success)?.value?.configId ?: TunnelConfigIdentity.newConfigId()
                         bindingStore.saveConf(account.id, fileName, confText, configId = newId)
+                        tunnelManager.stopAccount(account.id)
                         startWireGuardFlow(account, confText, fileName)
                     },
                 )
