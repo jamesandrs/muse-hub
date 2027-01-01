@@ -1,8 +1,12 @@
 package com.bidunnn.musehub.feature.queue
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -24,23 +29,31 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bidunnn.musehub.core.automation.ApprovalRequest
+import com.bidunnn.musehub.core.automation.AuditDiagnosticFormatter
 import com.bidunnn.musehub.core.automation.PendingApproval
-import com.bidunnn.musehub.core.database.ApprovalSource
+import com.bidunnn.musehub.core.database.ApprovalDecision
 import com.bidunnn.musehub.core.database.AuditEventEntity
 import com.bidunnn.musehub.core.database.TaskStatus
 import com.bidunnn.musehub.core.ui.components.ApprovalRowAction
 import com.bidunnn.musehub.core.ui.components.InlineApprovalRow
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun QueueRoute(
@@ -53,6 +66,8 @@ fun QueueRoute(
     val audit by viewModel.auditEvents.collectAsStateWithLifecycle()
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     var tabIndex by remember { mutableIntStateOf(0) }
+    var activityFilter by remember { mutableStateOf(ActivityFilter.ALL) }
+    val filteredAudit = remember(audit, activityFilter) { audit.filter { activityFilter.matches(it) } }
 
     val accountNames = remember(accounts) { accounts.associate { it.id to it.displayName } }
     val watchingCount = accounts.count { it.isWatched && !it.isSleeping }
@@ -122,16 +137,60 @@ fun QueueRoute(
                 }
             }
             1 -> {
-                if (audit.isEmpty()) {
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ActivityFilter.entries.forEach { option ->
+                            val selected = activityFilter == option
+                            Box(
+                                Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) colors.ctaContainer else colors.bgWell)
+                                    .clickable { activityFilter = option }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    option.label,
+                                    style = MuseHubTextStyles.Control,
+                                    color = if (selected) colors.ctaOnContainer else colors.textSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+                item {
+                    val context = LocalContext.current
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                            .background(colors.bgWell)
+                            .clickable {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(
+                                    ClipData.newPlainText("muse_audit_log", AuditDiagnosticFormatter.recentLog(audit.take(50))),
+                                )
+                            }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text("Copy recent log (redacted)", style = MuseHubTextStyles.Control, color = colors.textPrimary)
+                    }
+                }
+                if (filteredAudit.isEmpty()) {
                     item {
-                        EmptyQueueCard("No activity yet", "Automatic and manual approval decisions are logged locally here.")
+                        EmptyQueueCard("No matching activity", "No audit rows match this filter.")
                     }
                 } else {
                     item {
                         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.bgSurface).border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp))) {
-                            audit.forEachIndexed { idx, ev ->
+                            filteredAudit.forEachIndexed { idx, ev ->
                                 if (idx > 0) HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
-                                AuditRow(ev, accountNames[ev.accountId] ?: "Account", onUndo = { viewModel.undo(ev) })
+                                AuditRow(
+                                    ev = ev,
+                                    accountName = ev.accountDisplayName.ifBlank { accountNames[ev.accountId] ?: "Account" },
+                                    onRevokeTrust = { viewModel.revokeTrust(ev) },
+                                )
                             }
                         }
                     }
@@ -198,35 +257,160 @@ private fun PendingCard(
             ApprovalRowAction.Standard(onAllow, onAlways, onDeny)
         }
         InlineApprovalRow(
-            host = item.request.host,
-            subtitle = if (item.isHardBlocked) item.reason else item.request.summary.ifBlank { item.reason },
+            host = item.request.targetHost,
+            subtitle = if (item.isHardBlocked) item.reason else requestTargetLine(item.request).ifBlank { item.reason },
             action = action,
         )
     }
 }
 
+private fun requestTargetLine(request: ApprovalRequest): String {
+    val parts = listOfNotNull(
+        request.toolAction.takeIf { it.isNotBlank() },
+        request.repository?.takeIf { it.isNotBlank() },
+        request.branchRef?.takeIf { it.isNotBlank() },
+        request.targetPath?.takeIf { it.isNotBlank() },
+    )
+    return parts.joinToString(" · ").ifBlank { request.summary }
+}
+
 @Composable
-private fun AuditRow(ev: AuditEventEntity, accountName: String, onUndo: () -> Unit) {
+private fun AuditRow(ev: AuditEventEntity, accountName: String, onRevokeTrust: () -> Unit) {
     val colors = MuseHubTheme.colors
-    val tagColor = when (ev.source) {
-        ApprovalSource.AUTO_L2, ApprovalSource.AUTO_L3 -> colors.statusOk
-        ApprovalSource.HARD_BLOCKED -> colors.statusDanger
-        else -> colors.textSecondary
+    val context = LocalContext.current
+    var expanded by remember { mutableStateOf(false) }
+    val decisionColor = when (ev.decision) {
+        ApprovalDecision.ALLOW, ApprovalDecision.ALWAYS_ALLOW -> colors.statusOk
+        ApprovalDecision.DENY, ApprovalDecision.SKIP -> colors.textSecondary
+        ApprovalDecision.BLOCKED, ApprovalDecision.FAILED -> colors.statusDanger
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(accountName, style = MuseHubTextStyles.Control, color = colors.textPrimary)
-                Text(ev.host, style = MuseHubTextStyles.MonoData, color = colors.textSecondary, maxLines = 1)
-            }
-            Text("${ev.source.name} · ${ev.decision.name}", style = MuseHubTextStyles.Meta, color = tagColor)
+    Column(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { expanded = !expanded }.padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                accountName,
+                style = MuseHubTextStyles.Control,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Text(
+                ev.toolAction.ifBlank { ev.category.name },
+                style = MuseHubTextStyles.Body,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                formatTimestamp(ev.timestampMs),
+                style = MuseHubTextStyles.Meta.copy(fontFeatureSettings = "tnum"),
+                color = colors.textTertiary,
+                maxLines = 1,
+            )
         }
-        if (ev.canUndo && ev.source != ApprovalSource.UNDONE) {
-            Spacer(Modifier.width(8.dp))
-            Text("Undo", style = MuseHubTextStyles.Control, color = colors.textPrimary, modifier = Modifier.clickable(onClick = onUndo).padding(horizontal = 8.dp, vertical = 8.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                targetSummary(ev),
+                style = MuseHubTextStyles.MonoData,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                ev.targetHost,
+                style = MuseHubTextStyles.MonoData,
+                color = colors.textTertiary,
+                maxLines = 1,
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(ev.decision.name, style = MuseHubTextStyles.Meta, color = decisionColor)
+            Text(triggerBadge(ev), style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+            Spacer(Modifier.weight(1f))
+            if (shouldShowRevokeTrust(ev)) {
+                Text(
+                    "Revoke trust",
+                    style = MuseHubTextStyles.Control,
+                    color = colors.statusDanger,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable(onClick = onRevokeTrust)
+                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                )
+            }
+        }
+        if (expanded) {
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                DiagnosticLine("Approval ID", ev.approvalId, mono = true)
+                DiagnosticLine("Category", ev.category.name)
+                DiagnosticLine("Policy level", ev.policyLevel)
+                DiagnosticLine("Match strategy", ev.matchStrategy)
+                DiagnosticLine("Trigger source", ev.triggerSource)
+                DiagnosticLine("App state", "${ev.appState} / ${ev.visibilityState}")
+                if (ev.queuePosition != null || ev.queueTotal != null) {
+                    DiagnosticLine("Queue", "${ev.queuePosition ?: "-"}/${ev.queueTotal ?: "-"}")
+                }
+                DiagnosticLine("Cooldown", ev.dedupeCooldownInfo, mono = true)
+                DiagnosticLine("Outcome", ev.outcomeStatus)
+                DiagnosticLine("Reason", ev.reason)
+                DiagnosticLine("Error", ev.errorDetail)
+                ev.durationMs?.let { DiagnosticLine("Duration", "${it} ms") }
+                DiagnosticLine("Trust scope", ev.trustRuleScope, mono = true)
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                        .background(colors.bgWell)
+                        .clickable {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(
+                                ClipData.newPlainText("muse_audit_diag", AuditDiagnosticFormatter.toJson(ev)),
+                            )
+                        }
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text("Copy diagnostic JSON (redacted)", style = MuseHubTextStyles.Control, color = colors.textPrimary)
+                }
+            }
         }
     }
 }
+
+@Composable
+private fun DiagnosticLine(label: String, value: String?, mono: Boolean = false) {
+    if (value.isNullOrBlank()) return
+    val colors = MuseHubTheme.colors
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, style = MuseHubTextStyles.Meta, color = colors.textTertiary, modifier = Modifier.width(110.dp))
+        Text(
+            value,
+            style = if (mono) MuseHubTextStyles.MonoData else MuseHubTextStyles.Meta,
+            color = colors.textSecondary,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+private val timestampFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+private fun formatTimestamp(timestampMs: Long): String =
+    Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()).format(timestampFormatter)
 
 @Composable
 private fun EmptyQueueCard(title: String, body: String) {
