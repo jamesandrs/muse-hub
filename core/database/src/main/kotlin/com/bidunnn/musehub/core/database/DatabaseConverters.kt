@@ -6,6 +6,8 @@ import com.bidunnn.musehub.core.common.quota.QuotaBucketKind
 import com.bidunnn.musehub.core.common.quota.QuotaSourceStatus
 
 class DatabaseConverters {
+    @TypeConverter fun fromVpnConflictPolicy(v: VpnConflictPolicy): String = v.name
+    @TypeConverter fun toVpnConflictPolicy(v: String): VpnConflictPolicy = VpnConflictPolicy.valueOf(v)
     @TypeConverter fun fromIsolation(v: IsolationMode): String = v.name
     @TypeConverter fun toIsolation(v: String): IsolationMode = IsolationMode.valueOf(v)
     @TypeConverter fun fromAuth(v: AuthState): String = v.name

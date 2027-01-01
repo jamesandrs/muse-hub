@@ -103,4 +103,12 @@ object MuseHubMigrations {
             db.execSQL("CREATE INDEX `index_audit_events_timestampMs` ON `audit_events` (`timestampMs`)")
         }
     }
+
+    val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "ALTER TABLE `accounts` ADD COLUMN `vpnConflictPolicy` TEXT NOT NULL DEFAULT 'ASK_ON_CONFLICT'",
+            )
+        }
+    }
 }

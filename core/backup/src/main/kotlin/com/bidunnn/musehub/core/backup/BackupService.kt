@@ -19,6 +19,7 @@ import com.bidunnn.musehub.core.database.MuseHubDatabase
 import com.bidunnn.musehub.core.database.SkillPromptEntity
 import com.bidunnn.musehub.core.database.TaskBoardEntity
 import com.bidunnn.musehub.core.database.TunnelConfigEntity
+import com.bidunnn.musehub.core.database.VpnConflictPolicy
 import com.bidunnn.musehub.core.security.SecretVault
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayOutputStream
@@ -428,7 +429,22 @@ class BackupService @Inject constructor(
         }
     }
 
-    private fun AccountEntity.toBackup() = BackupAccount(id, displayName, folderId, sortOrder, avatarStyle, profileKey, isolationMode, assignedSlotIndex, isPinnedKeepAlive, isSleeping, isWatched, autoApproveLevel, lastChatUrl, lastSnippet, regionPresetId, spoofConfigJson, tunnelConfigId, createdAtMs)
-    private fun BackupAccount.toEntity() = AccountEntity(id, displayName, folderId, sortOrder, avatarUri = null, avatarStyle = avatarStyle, profileKey = profileKey, isolationMode = isolationMode, assignedSlotIndex = assignedSlotIndex, isPinnedKeepAlive = isPinnedKeepAlive, isSleeping = isSleeping, isWatched = isWatched, autoApproveLevel = autoApproveLevel, lastChatUrl = lastChatUrl, lastSnippet = lastSnippet, regionPresetId = regionPresetId, spoofConfigJson = spoofConfigJson, tunnelConfigId = tunnelConfigId, createdAtMs = createdAtMs)
+    private fun AccountEntity.toBackup() = BackupAccount(
+        id = id, displayName = displayName, folderId = folderId, sortOrder = sortOrder, avatarStyle = avatarStyle,
+        profileKey = profileKey, isolationMode = isolationMode, assignedSlotIndex = assignedSlotIndex,
+        isPinnedKeepAlive = isPinnedKeepAlive, isSleeping = isSleeping, isWatched = isWatched,
+        autoApproveLevel = autoApproveLevel, lastChatUrl = lastChatUrl, lastSnippet = lastSnippet,
+        regionPresetId = regionPresetId, spoofConfigJson = spoofConfigJson, tunnelConfigId = tunnelConfigId,
+        vpnConflictPolicy = vpnConflictPolicy.name, createdAtMs = createdAtMs,
+    )
+    private fun BackupAccount.toEntity() = AccountEntity(
+        id = id, displayName = displayName, folderId = folderId, sortOrder = sortOrder, avatarUri = null,
+        avatarStyle = avatarStyle, profileKey = profileKey, isolationMode = isolationMode,
+        assignedSlotIndex = assignedSlotIndex, isPinnedKeepAlive = isPinnedKeepAlive, isSleeping = isSleeping,
+        isWatched = isWatched, autoApproveLevel = autoApproveLevel, lastChatUrl = lastChatUrl,
+        lastSnippet = lastSnippet, regionPresetId = regionPresetId, spoofConfigJson = spoofConfigJson,
+        tunnelConfigId = tunnelConfigId, vpnConflictPolicy = runCatching { VpnConflictPolicy.valueOf(vpnConflictPolicy) }.getOrDefault(VpnConflictPolicy.ASK_ON_CONFLICT),
+        createdAtMs = createdAtMs,
+    )
     private fun ApprovalRuleEntity.toBackup() = BackupApprovalRule(id, accountId, category, hostPattern, includeSubdomains, recipientScope, decision.name, createdAtMs)
 }

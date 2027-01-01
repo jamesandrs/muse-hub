@@ -42,6 +42,7 @@ data class AccountEntity(
     val regionPresetId: String = "sg-sin",
     val spoofConfigJson: String = "{}",
     val tunnelConfigId: String? = null,
+    val vpnConflictPolicy: VpnConflictPolicy = VpnConflictPolicy.ASK_ON_CONFLICT,
     val createdAtMs: Long,
 )
 

@@ -33,6 +33,7 @@ data class BackupAccount(
     val regionPresetId: String = "sg-sin",
     val spoofConfigJson: String = "{}",
     val tunnelConfigId: String? = null,
+    val vpnConflictPolicy: String = "ASK_ON_CONFLICT",
     val createdAtMs: Long,
 )
 

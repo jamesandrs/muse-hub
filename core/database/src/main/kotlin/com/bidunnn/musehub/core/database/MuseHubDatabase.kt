@@ -18,7 +18,7 @@ import androidx.room.TypeConverters
         QuotaSnapshotEntity::class,
         QuotaAttributionItemEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 @TypeConverters(DatabaseConverters::class)
