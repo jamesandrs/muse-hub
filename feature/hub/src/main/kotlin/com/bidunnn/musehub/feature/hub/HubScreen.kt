@@ -276,6 +276,7 @@ fun HubRoute(
                         AccountRow(
                             account = acc,
                             pending = pendingItem,
+                            sharedBadge = state.sharedBadges[acc.id],
                             isAwaitingResetSync = acc.id in quotaSummary.awaitingResetAccountIds,
                             tint = AvatarPalette[Math.floorMod(acc.sortOrder, AvatarPalette.size)],
                             onOpen = { onOpenAccount(acc.id) },
@@ -405,6 +406,7 @@ private fun FilterChipPill(label: String, selected: Boolean, onClick: () -> Unit
 private fun AccountRow(
     account: AccountEntity,
     pending: PendingApproval?,
+    sharedBadge: String? = null,
     isAwaitingResetSync: Boolean,
     tint: Color,
     onOpen: () -> Unit,
@@ -450,7 +452,8 @@ private fun AccountRow(
                 val watchTag = if (account.isWatched && !account.isSleeping) " · Watch" else ""
                 val authTag = when (account.lastAuthState) { AuthState.LOGGED_IN -> "Signed in"; AuthState.LOGGED_OUT -> "Sign in"; AuthState.UNKNOWN -> "Checking" }
                 val syncTag = if (!account.isSleeping && isAwaitingResetSync) " · Sync due" else ""
-                Text("${account.regionPresetId.uppercase()} · $modeTag · ${if (account.isSleeping) "Sleeping" else authTag}$watchTag$syncTag", style = MuseHubTextStyles.Meta, color = colors.textTertiary, maxLines = 1)
+                val sharedTag = if (sharedBadge != null) " · $sharedBadge" else ""
+                Text("${account.regionPresetId.uppercase()} · $modeTag · ${if (account.isSleeping) "Sleeping" else authTag}$watchTag$syncTag$sharedTag", style = MuseHubTextStyles.Meta, color = colors.textTertiary, maxLines = 2)
             }
             Box(
                 Modifier.heightIn(min = 48.dp).clickable(onClick = if (account.isSleeping) onToggleSleep else onOpenQuota),

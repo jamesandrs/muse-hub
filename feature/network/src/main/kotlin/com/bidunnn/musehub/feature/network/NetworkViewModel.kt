@@ -14,13 +14,22 @@ import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.database.TunnelConfigEntity
 import com.bidunnn.musehub.core.database.TunnelDao
 import com.bidunnn.musehub.core.database.TunnelKind
+import com.bidunnn.musehub.core.database.VpnConflictPolicy
 import com.bidunnn.musehub.core.networkvpn.AccountSecretKeys
 import com.bidunnn.musehub.core.networkvpn.ClashPortScanner
 import com.bidunnn.musehub.core.networkvpn.ProfileNetworkBindingStore
 import com.bidunnn.musehub.core.networkvpn.ProxyUriParser
 import com.bidunnn.musehub.core.networkvpn.ResolvedTunnelConfig
+import com.bidunnn.musehub.core.networkvpn.SharedConfigGroup
+import com.bidunnn.musehub.core.networkvpn.TunnelConfigIdentity
+import com.bidunnn.musehub.core.networkvpn.TunnelConnectResult
 import com.bidunnn.musehub.core.networkvpn.TunnelManager
+import com.bidunnn.musehub.core.networkvpn.TunnelMutationPlan
+import com.bidunnn.musehub.core.networkvpn.TunnelMutationScope
+import com.bidunnn.musehub.core.networkvpn.TunnelOperation
+import com.bidunnn.musehub.core.networkvpn.TunnelProfile
 import com.bidunnn.musehub.core.networkvpn.TunnelState
+import com.bidunnn.musehub.core.networkvpn.VpnTunnelCoordinator
 import com.bidunnn.musehub.core.networkvpn.WarpIdentityManager
 import com.bidunnn.musehub.core.security.SecretVault
 import com.bidunnn.musehub.core.ui.feedback.ToastManager
@@ -33,9 +42,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+data class PendingSharedActionUi(
+    val title: String,
+    val affectedNames: String,
+    val actingName: String,
+)
 
 @HiltViewModel
 class NetworkViewModel @Inject constructor(
@@ -81,6 +97,85 @@ class NetworkViewModel @Inject constructor(
 
     private var activeAccountId: String? = null
 
+    private val _sharedGroups = MutableStateFlow<Map<String, SharedConfigGroup>>(emptyMap())
+    val sharedGroups: StateFlow<Map<String, SharedConfigGroup>> = _sharedGroups.asStateFlow()
+
+    private val _pendingSharedAction = MutableStateFlow<PendingSharedActionUi?>(null)
+    val pendingSharedAction: StateFlow<PendingSharedActionUi?> = _pendingSharedAction.asStateFlow()
+    private var pendingSharedApplyAll: (suspend () -> Unit)? = null
+    private var pendingSharedClone: (suspend () -> Unit)? = null
+
+    init {
+        viewModelScope.launch {
+            accountDao.observeAll().collect { accs -> refreshSharedGroups(accs) }
+        }
+    }
+
+    private suspend fun refreshSharedGroups(accs: List<AccountEntity>) {
+        val bindings = bindingStore.loadAllConfBindings(accs.map { it.id })
+        val profiles = accs.map { a ->
+            TunnelProfile(a.id, a.displayName, bindings[a.id]?.configId, bindings[a.id]?.fileName, a.regionPresetId, a.assignedSlotIndex, a.vpnConflictPolicy)
+        }
+        val map = mutableMapOf<String, SharedConfigGroup>()
+        profiles.forEach { p ->
+            val group = VpnTunnelCoordinator.sharedGroup(p, profiles)
+            if (group != null) map[p.accountId] = group
+        }
+        _sharedGroups.value = map
+    }
+
+    fun setConflictPolicy(account: AccountEntity, policy: VpnConflictPolicy) {
+        viewModelScope.launch { accountDao.upsert(account.copy(vpnConflictPolicy = policy)) }
+    }
+
+    private suspend fun planShared(operation: TunnelOperation, account: AccountEntity): Pair<TunnelMutationPlan, List<TunnelProfile>> {
+        val accs = accountDao.getAll()
+        val bindings = bindingStore.loadAllConfBindings(accs.map { it.id })
+        val profiles = accs.map { a ->
+            TunnelProfile(a.id, a.displayName, bindings[a.id]?.configId, bindings[a.id]?.fileName, a.regionPresetId, a.assignedSlotIndex, a.vpnConflictPolicy)
+        }
+        val acting = profiles.firstOrNull { it.accountId == account.id }
+            ?: TunnelProfile(account.id, account.displayName, bindings[account.id]?.configId, bindings[account.id]?.fileName, account.regionPresetId, account.assignedSlotIndex, account.vpnConflictPolicy)
+        return VpnTunnelCoordinator.planMutation(operation, acting, profiles, null) to profiles
+    }
+
+    private fun presentSharedAction(
+        operation: TunnelOperation,
+        acting: AccountEntity,
+        affected: List<TunnelProfile>,
+        applyAll: suspend () -> Unit,
+        clone: suspend () -> Unit,
+    ) {
+        pendingSharedApplyAll = applyAll
+        pendingSharedClone = clone
+        _pendingSharedAction.value = PendingSharedActionUi(
+            title = when (operation) {
+                TunnelOperation.DISCONNECT -> "Disconnect shared config?"
+                TunnelOperation.EDIT_CONF -> "Edit shared config?"
+                TunnelOperation.CHANGE_REGION -> "Change shared region?"
+                TunnelOperation.RESET_WARP -> "Reset shared WARP ID?"
+                TunnelOperation.DELETE_CONF -> "Delete shared config?"
+            },
+            affectedNames = affected.joinToString(", ") { it.displayName },
+            actingName = acting.displayName,
+        )
+    }
+
+    fun applyPendingSharedAction(scope: TunnelMutationScope) {
+        viewModelScope.launch {
+            val applyAll = pendingSharedApplyAll
+            val clone = pendingSharedClone
+            pendingSharedApplyAll = null
+            pendingSharedClone = null
+            _pendingSharedAction.value = null
+            when (scope) {
+                TunnelMutationScope.APPLY_TO_ALL -> applyAll?.invoke()
+                TunnelMutationScope.CLONE_SEPARATE -> clone?.invoke()
+                TunnelMutationScope.CANCEL -> Unit
+            }
+        }
+    }
+
     fun setBootstrapHandshake(enabled: Boolean) {
         _bootstrapHandshake.value = enabled
     }
@@ -125,6 +220,32 @@ class NetworkViewModel @Inject constructor(
     fun selectRegion(account: AccountEntity, countryCode: String) {
         val preset = registry.findByCountryCode(countryCode).firstOrNull() ?: return
         viewModelScope.launch {
+            val (plan, _) = planShared(TunnelOperation.CHANGE_REGION, account)
+            if (plan is TunnelMutationPlan.RequiresConfirmation) {
+                presentSharedAction(
+                    operation = TunnelOperation.CHANGE_REGION,
+                    acting = account,
+                    affected = plan.affected,
+                    applyAll = {
+                        plan.affected.forEach { p ->
+                            val acc = accountDao.getById(p.accountId) ?: return@forEach
+                            accountDao.upsert(acc.copy(regionPresetId = preset.id))
+                            configs.value.filter { it.accountId == acc.id }.forEach { cfg ->
+                                tunnelDao.upsert(cfg.copy(targetRegionCode = preset.countryCode))
+                            }
+                        }
+                        if (states.value[account.id] is TunnelState.VerifiedConnected) retryTunnel(account)
+                    },
+                    clone = {
+                        bindingStore.cloneConfToSeparateConfig(account.id)
+                        accountDao.upsert(account.copy(regionPresetId = preset.id))
+                        configs.value.filter { it.accountId == account.id }.forEach { cfg ->
+                            tunnelDao.upsert(cfg.copy(targetRegionCode = preset.countryCode))
+                        }
+                    },
+                )
+                return@launch
+            }
             accountDao.upsert(account.copy(regionPresetId = preset.id))
             configs.value.filter { it.accountId == account.id }.forEach { cfg ->
                 tunnelDao.upsert(cfg.copy(targetRegionCode = preset.countryCode))
@@ -203,29 +324,56 @@ class NetworkViewModel @Inject constructor(
         viewModelScope.launch {
             toastManager.show("Registering/connecting Cloudflare WARP & checking endpoints...", ToastSeverity.INFO)
             val targetCountry = registry.findById(account.regionPresetId)?.countryCode ?: "SG"
-            val res = tunnelManager.autoConnectWarp(account.id, targetCountry, requireExactRegion = _bootstrapHandshake.value)
-            when (res) {
-                is AppResult.Success -> when (val st = res.value) {
-                    is TunnelState.VerifiedConnected -> {
-                        val matchedPreset = registry.findByCountryCode(st.trace.countryCode).firstOrNull()
-                        if (matchedPreset != null && matchedPreset.id != account.regionPresetId) {
-                            accountDao.upsert(account.copy(regionPresetId = matchedPreset.id))
-                        }
-                        toastManager.show(
-                            "WARP connected: ${st.trace.countryCode} (${st.trace.colo}) · ${st.rttMs} ms · Spoof aligned",
-                            ToastSeverity.SUCCESS,
-                        )
-                    }
-                    is TunnelState.FailedBlocked -> toastManager.show(st.reason, ToastSeverity.ERROR)
-                    else -> toastManager.show("WARP updating", ToastSeverity.INFO)
-                }
-                is AppResult.Failure -> toastManager.show(res.error.message, ToastSeverity.ERROR)
+            when (val res = tunnelManager.requestAutoWarpConnect(account.id, targetCountry, requireExactRegion = _bootstrapHandshake.value)) {
+                is TunnelConnectResult.Reused -> handleWarpState(account, res.state)
+                is TunnelConnectResult.Started -> handleWarpState(account, res.state)
+                is TunnelConnectResult.Conflict -> Unit
             }
+        }
+    }
+
+    private suspend fun handleWarpState(account: AccountEntity, st: TunnelState) {
+        when (st) {
+            is TunnelState.VerifiedConnected -> {
+                val matchedPreset = registry.findByCountryCode(st.trace.countryCode).firstOrNull()
+                if (matchedPreset != null && matchedPreset.id != account.regionPresetId) {
+                    accountDao.upsert(account.copy(regionPresetId = matchedPreset.id))
+                }
+                toastManager.show(
+                    "WARP connected: ${st.trace.countryCode} (${st.trace.colo}) · ${st.rttMs} ms · Spoof aligned",
+                    ToastSeverity.SUCCESS,
+                )
+            }
+            is TunnelState.FailedBlocked -> toastManager.show(st.reason, ToastSeverity.ERROR)
+            else -> toastManager.show("WARP updating", ToastSeverity.INFO)
         }
     }
 
     fun resetWarpId(account: AccountEntity) {
         viewModelScope.launch {
+            val (plan, _) = planShared(TunnelOperation.RESET_WARP, account)
+            if (plan is TunnelMutationPlan.RequiresConfirmation) {
+                presentSharedAction(
+                    operation = TunnelOperation.RESET_WARP,
+                    acting = account,
+                    affected = plan.affected,
+                    applyAll = {
+                        plan.affected.forEach { p -> tunnelManager.resetWarpIdentity(p.accountId) }
+                        _warpDeviceTag.value = null
+                        toastManager.show("WARP identity reset for shared config", ToastSeverity.INFO)
+                    },
+                    clone = {
+                        bindingStore.cloneConfToSeparateConfig(account.id)
+                        tunnelManager.resetWarpIdentity(account.id)
+                        _warpDeviceTag.value = null
+                        toastManager.show(
+                            "WARP identity reset for ${account.displayName} — tap Connect for a fresh key",
+                            ToastSeverity.INFO,
+                        )
+                    },
+                )
+                return@launch
+            }
             tunnelManager.resetWarpIdentity(account.id)
             _warpDeviceTag.value = null
             toastManager.show(
@@ -262,38 +410,122 @@ class NetworkViewModel @Inject constructor(
         if (confText.isBlank()) { toastManager.show("Pick a WireGuard .conf file first", ToastSeverity.WARNING); return }
         viewModelScope.launch {
             val accountId = requireAccountId(account) ?: return@launch
-            val secretRef = AccountSecretKeys.confBindingRef(accountId)
+            val (plan, _) = planShared(TunnelOperation.EDIT_CONF, account)
+            if (plan is TunnelMutationPlan.RequiresConfirmation) {
+                val sharedConfigId = (bindingStore.loadActiveConf(account.id) as? AppResult.Success)?.value?.configId
+                presentSharedAction(
+                    operation = TunnelOperation.EDIT_CONF,
+                    acting = account,
+                    affected = plan.affected,
+                    applyAll = {
+                        val cid = sharedConfigId ?: TunnelConfigIdentity.newConfigId()
+                        plan.affected.forEach { p -> bindingStore.saveConf(p.accountId, fileName, confText, configId = cid) }
+                        startWireGuardFlow(account, confText, fileName)
+                    },
+                    clone = {
+                        val cloned = bindingStore.cloneConfToSeparateConfig(account.id)
+                        val newId = (cloned as? AppResult.Success)?.value?.configId ?: TunnelConfigIdentity.newConfigId()
+                        bindingStore.saveConf(account.id, fileName, confText, configId = newId)
+                        startWireGuardFlow(account, confText, fileName)
+                    },
+                )
+                return@launch
+            }
             val saved = bindingStore.saveConf(account.id, fileName, confText)
             if (saved is AppResult.Failure) { toastManager.show(saved.error.message, ToastSeverity.ERROR); return@launch }
-            _pickedConfName.value = fileName.trim().ifEmpty { "wireguard.conf" }
-            val targetCountry = registry.findById(account.regionPresetId)?.countryCode ?: "SG"
-            val cfgId = "tun_${account.id}"
-            tunnelDao.upsert(TunnelConfigEntity(cfgId, account.id, TunnelKind.WIREGUARD, targetCountry, _allowAnySupported.value, _killSwitch.value, secretRef = secretRef))
-            val res = tunnelManager.startWireGuardAndVerify(account.id, confText, targetCountry, _allowAnySupported.value)
-            when (res) {
-                is AppResult.Success -> when (val s = res.value) {
-                    is TunnelState.VerifiedConnected -> {
-                        val matchedPreset = registry.findByCountryCode(s.trace.countryCode).firstOrNull()
-                        if (matchedPreset != null && matchedPreset.id != account.regionPresetId) {
-                            accountDao.upsert(account.copy(regionPresetId = matchedPreset.id))
-                        }
-                        toastManager.show(
-                            "WireGuard verified: ${s.trace.countryCode} (${s.rttMs} ms) · Spoof aligned",
-                            ToastSeverity.SUCCESS,
-                        )
-                    }
-                    is TunnelState.FailedBlocked -> toastManager.show(s.reason, ToastSeverity.ERROR)
-                    else -> toastManager.show("WireGuard updating", ToastSeverity.INFO)
+            startWireGuardFlow(account, confText, fileName)
+        }
+    }
+
+    private suspend fun startWireGuardFlow(account: AccountEntity, confText: String, fileName: String) {
+        val accountId = requireAccountId(account) ?: return
+        val secretRef = AccountSecretKeys.confBindingRef(accountId)
+        _pickedConfName.value = fileName.trim().ifEmpty { "wireguard.conf" }
+        val targetCountry = registry.findById(account.regionPresetId)?.countryCode ?: "SG"
+        val cfgId = "tun_${account.id}"
+        tunnelDao.upsert(TunnelConfigEntity(cfgId, account.id, TunnelKind.WIREGUARD, targetCountry, _allowAnySupported.value, _killSwitch.value, secretRef = secretRef))
+        when (val res = tunnelManager.requestWireGuardConnect(account.id, confText, fileName, targetCountry, _allowAnySupported.value)) {
+            is TunnelConnectResult.Reused -> handleWireGuardState(account, res.state)
+            is TunnelConnectResult.Started -> handleWireGuardState(account, res.state)
+            is TunnelConnectResult.Conflict -> Unit
+        }
+    }
+
+    private suspend fun handleWireGuardState(account: AccountEntity, s: TunnelState) {
+        when (s) {
+            is TunnelState.VerifiedConnected -> {
+                val matchedPreset = registry.findByCountryCode(s.trace.countryCode).firstOrNull()
+                if (matchedPreset != null && matchedPreset.id != account.regionPresetId) {
+                    accountDao.upsert(account.copy(regionPresetId = matchedPreset.id))
                 }
-                is AppResult.Failure -> toastManager.show(res.error.message, ToastSeverity.ERROR)
+                toastManager.show(
+                    "WireGuard verified: ${s.trace.countryCode} (${s.rttMs} ms) · Spoof aligned",
+                    ToastSeverity.SUCCESS,
+                )
             }
+            is TunnelState.FailedBlocked -> toastManager.show(s.reason, ToastSeverity.ERROR)
+            else -> toastManager.show("WireGuard updating", ToastSeverity.INFO)
         }
     }
 
     fun disconnect(accountId: String) {
         viewModelScope.launch {
+            val account = accountDao.getById(accountId)
+            if (account != null) {
+                val (plan, _) = planShared(TunnelOperation.DISCONNECT, account)
+                if (plan is TunnelMutationPlan.RequiresConfirmation) {
+                    presentSharedAction(
+                        operation = TunnelOperation.DISCONNECT,
+                        acting = account,
+                        affected = plan.affected,
+                        applyAll = {
+                            plan.affected.forEach { p -> tunnelManager.stopAccount(p.accountId) }
+                            toastManager.show("Disconnected shared config", ToastSeverity.INFO)
+                        },
+                        clone = {
+                            bindingStore.cloneConfToSeparateConfig(accountId)
+                            tunnelManager.stopAccount(accountId)
+                            toastManager.show("Disconnected", ToastSeverity.INFO)
+                        },
+                    )
+                    return@launch
+                }
+            }
             tunnelManager.stopAccount(accountId)
             toastManager.show("Disconnected", ToastSeverity.INFO)
+        }
+    }
+
+    fun removeConf(account: AccountEntity) {
+        viewModelScope.launch {
+            val (plan, _) = planShared(TunnelOperation.DELETE_CONF, account)
+            if (plan is TunnelMutationPlan.RequiresConfirmation) {
+                presentSharedAction(
+                    operation = TunnelOperation.DELETE_CONF,
+                    acting = account,
+                    affected = plan.affected,
+                    applyAll = {
+                        plan.affected.forEach { p ->
+                            bindingStore.clearConf(p.accountId)
+                            tunnelManager.stopAccount(p.accountId)
+                        }
+                        _pickedConfName.value = null
+                        toastManager.show("Removed shared .conf", ToastSeverity.INFO)
+                    },
+                    clone = {
+                        bindingStore.cloneConfToSeparateConfig(account.id)
+                        bindingStore.clearConf(account.id)
+                        tunnelManager.stopAccount(account.id)
+                        _pickedConfName.value = null
+                        toastManager.show("Removed .conf for ${account.displayName}", ToastSeverity.INFO)
+                    },
+                )
+                return@launch
+            }
+            bindingStore.clearConf(account.id)
+            tunnelManager.stopAccount(account.id)
+            _pickedConfName.value = null
+            toastManager.show("Removed .conf", ToastSeverity.INFO)
         }
     }
 

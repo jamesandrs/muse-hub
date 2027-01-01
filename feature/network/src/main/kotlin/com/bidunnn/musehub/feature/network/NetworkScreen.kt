@@ -55,7 +55,10 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bidunnn.musehub.core.common.SupportedRegionRegistry
 import com.bidunnn.musehub.core.database.IsolationMode
+import com.bidunnn.musehub.core.database.VpnConflictPolicy
+import com.bidunnn.musehub.core.networkvpn.TunnelMutationScope
 import com.bidunnn.musehub.core.networkvpn.TunnelState
+import com.bidunnn.musehub.core.ui.components.SharedConfigActionSheet
 import com.bidunnn.musehub.core.ui.components.MuseSwitch
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
@@ -70,6 +73,8 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val states by viewModel.states.collectAsStateWithLifecycle()
     val pickedConfName by viewModel.pickedConfName.collectAsStateWithLifecycle()
+    val sharedGroups by viewModel.sharedGroups.collectAsStateWithLifecycle()
+    val pendingSharedAction by viewModel.pendingSharedAction.collectAsStateWithLifecycle()
     val openPorts by viewModel.openLocalPorts.collectAsStateWithLifecycle()
     val allowAny by viewModel.allowAnySupported.collectAsStateWithLifecycle()
     val killSwitch by viewModel.killSwitch.collectAsStateWithLifecycle()
@@ -340,6 +345,11 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
                     ActionButton("Import .conf file", colors.ctaContainer, colors.ctaOnContainer, selectedAccount != null, Modifier.fillMaxWidth()) {
                         if (selectedAccount != null) confPicker.launch(arrayOf("*/*"))
                     }
+                    if (pickedConfName != null) {
+                        ActionButton("Remove .conf", colors.bgWell, colors.statusDanger, selectedAccount != null, Modifier.fillMaxWidth()) {
+                            selectedAccount?.let(viewModel::removeConf)
+                        }
+                    }
                     Text(
                         if (showManualWg) "Hide manual paste" else "Paste text instead",
                         style = MuseHubTextStyles.Meta,
@@ -454,6 +464,19 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
                     allowAny,
                     viewModel::setAllowAnySupported,
                 )
+                selectedAccount?.let { acc ->
+                    HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
+                    SwitchRow(
+                        "Auto-switch on open",
+                        "When another profile opens, switch tunnel and fail-close the old one",
+                        acc.vpnConflictPolicy == VpnConflictPolicy.AUTO_SWITCH_ON_OPEN,
+                    ) { on ->
+                        viewModel.setConflictPolicy(
+                            acc,
+                            if (on) VpnConflictPolicy.AUTO_SWITCH_ON_OPEN else VpnConflictPolicy.ASK_ON_CONFLICT,
+                        )
+                    }
+                }
             }
         }
 
@@ -481,12 +504,22 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
                             TunnelState.Connecting, TunnelState.Verifying -> colors.statusReview
                             TunnelState.Idle -> colors.textTertiary
                         }
+                        val sharedBadge = sharedGroups[acc.id]?.badge()
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+                            Modifier.fillMaxWidth().heightIn(min = if (sharedBadge != null) 64.dp else 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(Modifier.weight(1.4f)) {
+                            Column(Modifier.weight(1.4f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(acc.displayName, style = MuseHubTextStyles.RowTitle, color = colors.textPrimary, maxLines = 1)
+                                if (sharedBadge != null) {
+                                    Text(
+                                        sharedBadge,
+                                        style = MuseHubTextStyles.Meta,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(colors.bgWell).padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
                                 if (acc.isolationMode == IsolationMode.DEDICATED_SLOT) {
                                     Text(":slot${acc.assignedSlotIndex ?: 1}", style = MuseHubTextStyles.MonoData, color = colors.textTertiary, maxLines = 1)
                                 } else {
@@ -541,6 +574,17 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+
+    pendingSharedAction?.let { action ->
+        SharedConfigActionSheet(
+            title = action.title,
+            affectedNames = action.affectedNames,
+            actingName = action.actingName,
+            onApplyToAll = { viewModel.applyPendingSharedAction(TunnelMutationScope.APPLY_TO_ALL) },
+            onCloneSeparate = { viewModel.applyPendingSharedAction(TunnelMutationScope.CLONE_SEPARATE) },
+            onCancel = { viewModel.applyPendingSharedAction(TunnelMutationScope.CANCEL) },
+        )
     }
 }
 

@@ -18,8 +18,11 @@ import com.bidunnn.musehub.core.database.PendingDeletionStore
 import com.bidunnn.musehub.core.database.QuotaAttributionItemEntity
 import com.bidunnn.musehub.core.database.QuotaRepository
 import com.bidunnn.musehub.core.database.QuotaSnapshotEntity
+import com.bidunnn.musehub.core.networkvpn.ProfileNetworkBindingStore
 import com.bidunnn.musehub.core.networkvpn.TunnelManager
+import com.bidunnn.musehub.core.networkvpn.TunnelProfile
 import com.bidunnn.musehub.core.networkvpn.TunnelState
+import com.bidunnn.musehub.core.networkvpn.VpnTunnelCoordinator
 import com.bidunnn.musehub.core.ui.feedback.ToastManager
 import com.bidunnn.musehub.core.ui.feedback.ToastSeverity
 import com.bidunnn.musehub.core.webviewengine.QuotaRefreshResult
@@ -54,6 +57,7 @@ data class HubUiState(
     val folders: List<FolderEntity> = emptyList(),
     val regionPresets: List<SupportedRegion> = emptyList(),
     val showAddDialog: Boolean = false,
+    val sharedBadges: Map<String, String> = emptyMap(),
 )
 
 private data class HubControls(
@@ -81,6 +85,7 @@ class HubViewModel @Inject constructor(
     private val quotaRepository: QuotaRepository,
     val clock: Clock,
     private val toastManager: ToastManager,
+    private val bindingStore: ProfileNetworkBindingStore,
 ) : ViewModel() {
     private val registry = SupportedRegionRegistry.loadBundled()
     private val query = MutableStateFlow("")
@@ -105,6 +110,14 @@ class HubViewModel @Inject constructor(
     ) { accounts, folders, sig, c, loaded ->
         val pendingMap = sig.pending.groupBy { it.request.accountId }.mapValues { it.value.first() }
         val pill = summarizeRoute(sig.tunnelStates.values)
+        val bindings = bindingStore.loadAllConfBindings(accounts.map { it.id })
+        val profiles = accounts.map { a ->
+            TunnelProfile(a.id, a.displayName, bindings[a.id]?.configId, bindings[a.id]?.fileName, a.regionPresetId, a.assignedSlotIndex, a.vpnConflictPolicy)
+        }
+        val sharedBadges = mutableMapOf<String, String>()
+        profiles.forEach { p ->
+            VpnTunnelCoordinator.sharedBadge(p, profiles)?.let { badge -> sharedBadges[p.accountId] = badge }
+        }
         HubUiState(
             query = c.query,
             filter = c.filter,
@@ -119,6 +132,7 @@ class HubViewModel @Inject constructor(
             folders = folders,
             regionPresets = registry.allRegions(),
             showAddDialog = c.showAddDialog,
+            sharedBadges = sharedBadges,
         )
     }.stateIn(
         scope = viewModelScope,
