@@ -38,8 +38,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bidunnn.musehub.core.networkvpn.TunnelConflictDecision
 import com.bidunnn.musehub.core.networkvpn.TunnelState
 import com.bidunnn.musehub.core.ui.components.MuseGridIcon
+import com.bidunnn.musehub.core.ui.components.TunnelConflictSheet
+import com.bidunnn.musehub.core.ui.components.TunnelConflictUi
 import com.bidunnn.musehub.core.ui.components.MuseInboxIcon
 import com.bidunnn.musehub.core.ui.components.MuseMoreIcon
 import com.bidunnn.musehub.core.ui.components.MuseShieldIcon
@@ -87,6 +90,8 @@ fun MuseHubAppShell(
 ) {
     val backStack = remember { mutableStateListOf<AppRoute>(AppRoute.Tab(TopTab.HUB)) }
     val tunnelStates by viewModel.tunnelStates.collectAsStateWithLifecycle()
+    val pendingConflict by viewModel.pendingConflict.collectAsStateWithLifecycle()
+    val accountNames by viewModel.accountNames.collectAsStateWithLifecycle()
     val current = backStack.last()
     val activeTab = (current as? AppRoute.Tab)?.tab
     val colors = MuseHubTheme.colors
@@ -175,6 +180,22 @@ fun MuseHubAppShell(
                     }
                 }
             }
+        }
+        pendingConflict?.let { conflict ->
+            val activeNames = conflict.activeAccountIds.map { accountNames[it] ?: it }.joinToString(", ")
+            val requestedName = accountNames[conflict.requestedAccountId] ?: conflict.requestedAccountId
+            TunnelConflictSheet(
+                conflict = TunnelConflictUi(
+                    activeNames = activeNames,
+                    requestedName = requestedName,
+                    activeExit = conflict.activeRegionPresetId.uppercase(),
+                    requestedExit = conflict.requestedRegionPresetId.uppercase(),
+                ),
+                onSwitch = { viewModel.resolveConflict(TunnelConflictDecision.SwitchTunnel) },
+                onShare = { viewModel.resolveConflict(TunnelConflictDecision.ShareActiveExit) },
+                onKeep = { viewModel.resolveConflict(TunnelConflictDecision.KeepActive) },
+                onCancel = { viewModel.dismissConflict() },
+            )
         }
     }
 }

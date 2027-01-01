@@ -1,5 +1,6 @@
 package com.bidunnn.musehub.core.networkvpn
 
+import com.bidunnn.musehub.core.common.SlotAllocator
 import com.bidunnn.musehub.core.database.VpnConflictPolicy
 
 enum class VpnTunnelMode { SINGLE_VPN_SERVICE, SLOT_LOOPBACK }

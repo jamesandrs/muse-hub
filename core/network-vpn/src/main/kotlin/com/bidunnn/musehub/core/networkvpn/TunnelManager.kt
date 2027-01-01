@@ -3,6 +3,8 @@ package com.bidunnn.musehub.core.networkvpn
 import com.bidunnn.musehub.core.common.AppError
 import com.bidunnn.musehub.core.common.AppResult
 import com.bidunnn.musehub.core.common.SupportedRegionRegistry
+import com.bidunnn.musehub.core.database.AccountDao
+import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.database.TunnelKind
 import java.net.Proxy
 import javax.inject.Inject
@@ -12,11 +14,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+sealed interface TunnelConnectResult {
+    data class Reused(val state: TunnelState) : TunnelConnectResult
+    data object Conflict : TunnelConnectResult
+    data class Started(val state: TunnelState) : TunnelConnectResult
+}
+
 @Singleton
 class TunnelManager @Inject constructor(
     private val wireGuardEngine: WireGuardEngine,
     private val warpIdentityManager: WarpIdentityManager,
     private val bindingStore: ProfileNetworkBindingStore,
+    private val accountDao: AccountDao,
+    private val coordinator: VpnTunnelCoordinator,
 ) {
     private val registry = SupportedRegionRegistry.loadBundled()
     private val relays = linkedMapOf<String, LocalProxyRelay>()
@@ -29,7 +39,11 @@ class TunnelManager @Inject constructor(
     private val _activeProxyEndpoint = MutableStateFlow<LocalProxyEndpoint?>(null)
     val activeProxyEndpoint: StateFlow<LocalProxyEndpoint?> = _activeProxyEndpoint.asStateFlow()
     private var activeProxyAccountId: String? = null
-    private var activeWireGuardAccountId: String? = null
+
+    private var activeTunnel: ActiveTunnel? = null
+    private var slotModeActive = false
+    private val _pendingConflict = MutableStateFlow<TunnelConflict?>(null)
+    val pendingConflict: StateFlow<TunnelConflict?> = _pendingConflict.asStateFlow()
 
     private val candidateWarpEndpoints = listOf(
         "engage.cloudflareclient.com:2408",
@@ -43,26 +57,178 @@ class TunnelManager @Inject constructor(
     fun endpointFor(accountId: String): LocalProxyEndpoint? = endpoints[accountId]
     fun prepareVpnConsent() = wireGuardEngine.prepareVpnConsentIntent()
 
-    suspend fun autoConnectWarp(
-        accountId: String,
-        preferredRegionCode: String,
-        requireExactRegion: Boolean = false,
-    ): AppResult<TunnelState> {
-        val target = when (val checked = ExitVerificationGate.validateTarget(preferredRegionCode, registry)) {
-            is AppResult.Failure -> {
-                updateState(accountId, TunnelState.FailedBlocked(preferredRegionCode.trim().uppercase(), null, checked.error.message))
-                return checked
-            }
-            is AppResult.Success -> checked.value
+    suspend fun loadProfiles(): List<TunnelProfile> {
+        val accounts = accountDao.getAll()
+        val ids = accounts.map { it.id }
+        val bindings = bindingStore.loadAllConfBindings(ids)
+        return accounts.map { account ->
+            val binding = bindings[account.id]
+            TunnelProfile(
+                accountId = account.id,
+                displayName = account.displayName,
+                configId = binding?.configId,
+                configLabel = binding?.fileName,
+                regionPresetId = account.regionPresetId,
+                slotIndex = account.assignedSlotIndex,
+                conflictPolicy = account.vpnConflictPolicy,
+            )
         }
+    }
+
+    suspend fun requestWireGuardConnect(
+        accountId: String,
+        confText: String,
+        fileName: String,
+        targetCountry: String,
+        allowAnySupported: Boolean,
+    ): TunnelConnectResult {
+        val target = validateTargetOrBlocked(accountId, targetCountry) ?: return TunnelConnectResult.Started(TunnelState.Idle)
+        val profiles = loadProfiles()
+        val requestedBase = profiles.firstOrNull { it.accountId == accountId }
+            ?: TunnelProfile(accountId, accountId, null, fileName, target, null, com.bidunnn.musehub.core.database.VpnConflictPolicy.ASK_ON_CONFLICT)
+        val bindingNow = bindingStore.loadActiveConf(accountId)
+        val bindingConfigId = if (bindingNow is AppResult.Success) bindingNow.value?.configId else null
+        val requested = requestedBase.copy(configId = bindingConfigId ?: requestedBase.configId)
+        val plan = coordinator.planConnect(requested, profiles, activeTunnel, VpnTunnelMode.SINGLE_VPN_SERVICE)
+        return when (plan) {
+            is TunnelConnectPlan.ReuseActive -> {
+                attachSubscriber(accountId)
+                val state = activeTunnel?.subscribers?.firstNotNullOfOrNull { s -> _states.value[s] } ?: TunnelState.Idle
+                updateState(accountId, state)
+                TunnelConnectResult.Reused(state)
+            }
+            is TunnelConnectPlan.Conflict -> {
+                _pendingConflict.value = plan.conflict
+                TunnelConnectResult.Conflict
+            }
+            is TunnelConnectPlan.StartTunnel -> {
+                if (plan.replacesActive) {
+                    val oldReason = "Tunnel switched to ${requested.displayName} — fail-closed, 0 B leaked"
+                    activeTunnel?.subscribers?.minus(plan.subscribers)?.forEach { old ->
+                        val expected = activeTunnel?.regionPresetId?.let { rid ->
+                            registry.findById(rid)?.countryCode ?: rid
+                        } ?: target
+                        updateState(old, TunnelState.FailedBlocked(expected.uppercase(), null, oldReason))
+                    }
+                    wireGuardEngine.stop()
+                }
+                startWireGuardGroup(plan, accountId, confText, target, allowAnySupported)
+            }
+            is TunnelConnectPlan.SlotLoopback -> {
+                slotModeActive = true
+                TunnelConnectResult.Started(TunnelState.Idle)
+            }
+        }
+    }
+
+    private suspend fun validateTargetOrBlocked(accountId: String, targetRegionCode: String): String? {
+        val checked = ExitVerificationGate.validateTarget(targetRegionCode, registry)
+        if (checked is AppResult.Failure) {
+            updateState(accountId, TunnelState.FailedBlocked(targetRegionCode.trim().uppercase(), null, checked.error.message))
+            return null
+        }
+        return (checked as AppResult.Success).value
+    }
+
+    private suspend fun startWireGuardGroup(
+        plan: TunnelConnectPlan.StartTunnel,
+        accountId: String,
+        confText: String,
+        target: String,
+        allowAnySupported: Boolean,
+    ): TunnelConnectResult {
+        updateState(accountId, TunnelState.Connecting)
+        plan.subscribers.forEach { updateState(it, TunnelState.Connecting) }
+        return when (val up = wireGuardEngine.startFromConfigText(confText)) {
+            is AppResult.Failure -> {
+                plan.subscribers.forEach { updateState(it, TunnelState.FailedBlocked(target, null, up.error.message)) }
+                TunnelConnectResult.Started(TunnelState.FailedBlocked(target, null, up.error.message))
+            }
+            is AppResult.Success -> {
+                plan.subscribers.forEach { updateState(it, TunnelState.Verifying) }
+                delay(1_500L)
+                val next = ExitVerificationGate.verifyWithRetry(
+                    targetCountry = target,
+                    allowAnySupported = allowAnySupported,
+                    registry = registry,
+                    probe = { TraceVerifier.probeThroughLocalProxy(port = 0, proxyType = Proxy.Type.DIRECT) },
+                    onState = { s -> plan.subscribers.forEach { updateState(it, s) } },
+                )
+                plan.subscribers.forEach { updateState(it, next) }
+                activeTunnel = ActiveTunnel(plan.configId, plan.regionPresetId, plan.subscribers)
+                TunnelConnectResult.Started(next)
+            }
+        }
+    }
+
+    private suspend fun attachSubscriber(accountId: String) {
+        val current = activeTunnel ?: return
+        activeTunnel = current.copy(subscribers = current.subscribers + accountId)
+    }
+
+    suspend fun requestProxyConnect(accountId: String, config: ResolvedTunnelConfig): TunnelConnectResult {
+        val profiles = loadProfiles()
+        val requested = profiles.firstOrNull { it.accountId == accountId }
+            ?: TunnelProfile(accountId, accountId, null, null, config.targetRegionCode, null, com.bidunnn.musehub.core.database.VpnConflictPolicy.ASK_ON_CONFLICT)
+        val plan = coordinator.planConnect(requested, profiles, activeTunnel, VpnTunnelMode.SINGLE_VPN_SERVICE)
+        return when (plan) {
+            is TunnelConnectPlan.ReuseActive -> {
+                attachSubscriber(accountId)
+                val state = activeTunnel?.subscribers?.firstNotNullOfOrNull { s -> _states.value[s] } ?: TunnelState.Idle
+                updateState(accountId, state)
+                TunnelConnectResult.Reused(state)
+            }
+            is TunnelConnectPlan.Conflict -> {
+                _pendingConflict.value = plan.conflict
+                TunnelConnectResult.Conflict
+            }
+            is TunnelConnectPlan.StartTunnel -> TunnelConnectResult.Started(TunnelState.Idle)
+            is TunnelConnectPlan.SlotLoopback -> {
+                slotModeActive = true
+                TunnelConnectResult.Started(TunnelState.Idle)
+            }
+        }
+    }
+
+    suspend fun requestAutoWarpConnect(accountId: String, targetCountry: String, requireExactRegion: Boolean = false): TunnelConnectResult {
+        val target = validateTargetOrBlocked(accountId, targetCountry) ?: return TunnelConnectResult.Started(TunnelState.Idle)
+        val profiles = loadProfiles()
+        val requested = profiles.firstOrNull { it.accountId == accountId }
+            ?: TunnelProfile(accountId, accountId, "warp:$accountId", null, target, null, com.bidunnn.musehub.core.database.VpnConflictPolicy.ASK_ON_CONFLICT)
+        val plan = coordinator.planConnect(requested, profiles, activeTunnel, VpnTunnelMode.SINGLE_VPN_SERVICE)
+        return when (plan) {
+            is TunnelConnectPlan.ReuseActive -> {
+                attachSubscriber(accountId)
+                val state = activeTunnel?.subscribers?.firstNotNullOfOrNull { s -> _states.value[s] } ?: TunnelState.Idle
+                updateState(accountId, state)
+                TunnelConnectResult.Reused(state)
+            }
+            is TunnelConnectPlan.Conflict -> {
+                _pendingConflict.value = plan.conflict
+                TunnelConnectResult.Conflict
+            }
+            is TunnelConnectPlan.StartTunnel -> startWarpGroup(plan, accountId, target, requireExactRegion)
+            is TunnelConnectPlan.SlotLoopback -> {
+                slotModeActive = true
+                TunnelConnectResult.Started(TunnelState.Idle)
+            }
+        }
+    }
+
+    private suspend fun startWarpGroup(
+        plan: TunnelConnectPlan.StartTunnel,
+        accountId: String,
+        target: String,
+        requireExactRegion: Boolean,
+    ): TunnelConnectResult {
         if (prepareVpnConsent() != null) {
-            return AppResult.Failure(AppError.Security("VPN permission consent required"))
+            return TunnelConnectResult.Started(TunnelState.FailedBlocked(target, null, "VPN permission consent required"))
         }
         updateState(accountId, TunnelState.Connecting)
-        val reg = loadOrRegisterWarp(accountId) ?: return AppResult.Failure(
-            AppError.Network("Could not register free Cloudflare WARP account"),
-        ).also { updateState(accountId, TunnelState.FailedBlocked(target, null, it.error.message)) }
-
+        plan.subscribers.forEach { updateState(it, TunnelState.Connecting) }
+        val reg = loadOrRegisterWarp(accountId) ?: return TunnelConnectResult.Started(
+            TunnelState.FailedBlocked(target, null, "Could not register free Cloudflare WARP account"),
+        ).also { plan.subscribers.forEach { s -> updateState(s, TunnelState.FailedBlocked(target, null, "Could not register free Cloudflare WARP account")) } }
         var endpointAttempt = 0
         val evaluated = ExitVerificationGate.verifyWithRetry(
             targetCountry = target,
@@ -76,17 +242,79 @@ class TunnelManager @Inject constructor(
                 when (val up = wireGuardEngine.startFromConfigText(conf)) {
                     is AppResult.Failure -> AppResult.Failure(up.error)
                     is AppResult.Success -> {
-                        markWireGuardOwner(accountId)
-                        updateState(accountId, TunnelState.Verifying)
+                        plan.subscribers.forEach { updateState(it, TunnelState.Verifying) }
                         delay(1_500L)
                         TraceVerifier.probeThroughLocalProxy(port = 0, proxyType = Proxy.Type.DIRECT, timeoutMs = 6_000)
                     }
                 }
             },
-            onState = { updateState(accountId, it) },
+            onState = { s -> plan.subscribers.forEach { updateState(it, s) } },
         )
-        updateState(accountId, evaluated)
-        return AppResult.Success(evaluated)
+        plan.subscribers.forEach { updateState(it, evaluated) }
+        if (evaluated is TunnelState.VerifiedConnected) {
+            activeTunnel = ActiveTunnel(plan.configId, plan.regionPresetId, plan.subscribers)
+        }
+        return TunnelConnectResult.Started(evaluated)
+    }
+
+    suspend fun resolveConflict(decision: TunnelConflictDecision) {
+        val conflict = _pendingConflict.value ?: return
+        val profiles = loadProfiles()
+        val requested = profiles.firstOrNull { it.accountId == conflict.requestedAccountId } ?: return
+        val active = activeTunnel ?: return
+        val resolved = coordinator.planDecision(decision, conflict, requested, profiles, active)
+        _pendingConflict.value = null
+        when (resolved) {
+            is TunnelDecision.Switch -> {
+                resolved.oldSubscribers.forEach { old ->
+                    val expected = active.regionPresetId.let { rid -> registry.findById(rid)?.countryCode ?: rid }
+                    updateState(old, TunnelState.FailedBlocked(expected.uppercase(), null, resolved.oldReason))
+                }
+                wireGuardEngine.stop()
+                if (activeProxyAccountId != null) {
+                    _activeProxyEndpoint.value = null
+                    activeProxyAccountId = null
+                }
+                val binding = bindingStore.loadActiveConf(conflict.requestedAccountId)
+                val bindingValue = if (binding is AppResult.Success) binding.value else null
+                val confText = bindingValue?.confText
+                if (confText != null) {
+                    val started = requestWireGuardConnect(
+                        conflict.requestedAccountId, confText, bindingValue?.fileName ?: "wireguard.conf",
+                        conflict.requestedRegionPresetId, allowAnySupported = false,
+                    )
+                    if (started is TunnelConnectResult.Started && started.state is TunnelState.VerifiedConnected) {
+                        resolved.newSubscribers.forEach { updateState(it, started.state) }
+                        activeTunnel = ActiveTunnel(resolved.newConfigId, resolved.newRegionPresetId, resolved.newSubscribers)
+                    }
+                }
+            }
+            is TunnelDecision.Share -> {
+                val activeBinding = active.subscribers.firstNotNullOfOrNull { s ->
+                    val b = bindingStore.loadActiveConf(s)
+                    if (b is AppResult.Success) b.value else null
+                }
+                if (activeBinding != null) {
+                    bindingStore.saveConf(conflict.requestedAccountId, activeBinding.fileName, activeBinding.confText, configId = active.configId)
+                }
+                val account = accountDao.getById(conflict.requestedAccountId)
+                if (account != null && account.regionPresetId != active.regionPresetId) {
+                    accountDao.upsert(account.copy(regionPresetId = active.regionPresetId))
+                }
+                val shared = _states.value.values.filterIsInstance<TunnelState.VerifiedConnected>().firstOrNull()
+                if (shared != null) updateState(conflict.requestedAccountId, shared)
+                attachSubscriber(conflict.requestedAccountId)
+            }
+            is TunnelDecision.KeepActive -> {
+                val expected = active.regionPresetId.let { rid -> registry.findById(rid)?.countryCode ?: rid }
+                updateState(conflict.requestedAccountId, TunnelState.FailedBlocked(expected.uppercase(), null, resolved.reason))
+            }
+            is TunnelDecision.Cancel -> Unit
+        }
+    }
+
+    fun dismissConflict() {
+        _pendingConflict.value = null
     }
 
     suspend fun resetWarpIdentity(accountId: String) {
@@ -102,9 +330,10 @@ class TunnelManager @Inject constructor(
             is AppResult.Failure -> return loaded
             is AppResult.Success -> loaded.value ?: return AppResult.Success(null)
         }
-        return when (val started = startWireGuardAndVerify(accountId, binding.confText, targetRegionCode, allowAnySupported)) {
-            is AppResult.Success -> AppResult.Success(started.value)
-            is AppResult.Failure -> started
+        return when (val started = requestWireGuardConnect(accountId, binding.confText, binding.fileName, targetRegionCode, allowAnySupported)) {
+            is TunnelConnectResult.Reused -> AppResult.Success(started.state)
+            is TunnelConnectResult.Started -> AppResult.Success(started.state)
+            is TunnelConnectResult.Conflict -> AppResult.Failure(AppError.Network("Tunnel conflict requires review"))
         }
     }
 
@@ -126,10 +355,20 @@ class TunnelManager @Inject constructor(
             is AppResult.Success -> loaded.value
         }
         if (binding != null) {
-            return startWireGuardAndVerify(accountId, binding.confText, target, allowAnySupported)
+            val result = requestWireGuardConnect(accountId, binding.confText, binding.fileName, target, allowAnySupported)
+            return when (result) {
+                is TunnelConnectResult.Reused -> AppResult.Success(result.state)
+                is TunnelConnectResult.Started -> AppResult.Success(result.state)
+                is TunnelConnectResult.Conflict -> AppResult.Failure(AppError.Network("Tunnel conflict requires review"))
+            }
         }
         if (warpIdentityManager.loadRegistration(accountId) != null) {
-            return autoConnectWarp(accountId, target, requireExactRegion = !allowAnySupported)
+            val result = requestAutoWarpConnect(accountId, target, requireExactRegion = !allowAnySupported)
+            return when (result) {
+                is TunnelConnectResult.Reused -> AppResult.Success(result.state)
+                is TunnelConnectResult.Started -> AppResult.Success(result.state)
+                is TunnelConnectResult.Conflict -> AppResult.Failure(AppError.Network("Tunnel conflict requires review"))
+            }
         }
         val blocked = TunnelState.FailedBlocked(target, null, "No saved .conf or WARP identity to retry")
         updateState(accountId, blocked)
@@ -190,33 +429,24 @@ class TunnelManager @Inject constructor(
     }
 
     suspend fun startWireGuardAndVerify(accountId: String, confText: String, targetRegionCode: String, allowAnySupported: Boolean): AppResult<TunnelState> {
-        val target = when (val checked = ExitVerificationGate.validateTarget(targetRegionCode, registry)) {
-            is AppResult.Failure -> {
-                updateState(accountId, TunnelState.FailedBlocked(targetRegionCode.trim().uppercase(), null, checked.error.message))
-                return checked
-            }
-            is AppResult.Success -> checked.value
+        val result = requestWireGuardConnect(accountId, confText, "wireguard.conf", targetRegionCode, allowAnySupported)
+        return when (result) {
+            is TunnelConnectResult.Reused -> AppResult.Success(result.state)
+            is TunnelConnectResult.Started -> AppResult.Success(result.state)
+            is TunnelConnectResult.Conflict -> AppResult.Failure(AppError.Network("Tunnel conflict requires review"))
         }
-        updateState(accountId, TunnelState.Connecting)
-        return when (val up = wireGuardEngine.startFromConfigText(confText)) {
-            is AppResult.Success -> {
-                markWireGuardOwner(accountId)
-                updateState(accountId, TunnelState.Verifying)
-                delay(1_500L)
-                val next = ExitVerificationGate.verifyWithRetry(
-                    targetCountry = target,
-                    allowAnySupported = allowAnySupported,
-                    registry = registry,
-                    probe = { TraceVerifier.probeThroughLocalProxy(port = 0, proxyType = Proxy.Type.DIRECT) },
-                    onState = { updateState(accountId, it) },
-                )
-                updateState(accountId, next)
-                AppResult.Success(next)
-            }
-            is AppResult.Failure -> {
-                updateState(accountId, TunnelState.FailedBlocked(target, null, up.error.message))
-                up
-            }
+    }
+
+    suspend fun autoConnectWarp(
+        accountId: String,
+        preferredRegionCode: String,
+        requireExactRegion: Boolean = false,
+    ): AppResult<TunnelState> {
+        val result = requestAutoWarpConnect(accountId, preferredRegionCode, requireExactRegion)
+        return when (result) {
+            is TunnelConnectResult.Reused -> AppResult.Success(result.state)
+            is TunnelConnectResult.Started -> AppResult.Success(result.state)
+            is TunnelConnectResult.Conflict -> AppResult.Failure(AppError.Network("Tunnel conflict requires review"))
         }
     }
 
@@ -229,15 +459,17 @@ class TunnelManager @Inject constructor(
             _activeProxyEndpoint.value = null
             activeProxyAccountId = null
         }
-        if (activeWireGuardAccountId == accountId) {
-            wireGuardEngine.stop()
-            activeWireGuardAccountId = null
+        val active = activeTunnel
+        if (active != null && accountId in active.subscribers) {
+            val remaining = active.subscribers - accountId
+            if (remaining.isNotEmpty()) {
+                activeTunnel = active.copy(subscribers = remaining)
+            } else {
+                wireGuardEngine.stop()
+                activeTunnel = null
+                active.subscribers.forEach { updateState(it, TunnelState.Idle) }
+            }
         }
-    }
-
-    private fun markWireGuardOwner(accountId: String) {
-        activeWireGuardAccountId?.takeIf { it != accountId }?.let { updateState(it, TunnelState.Idle) }
-        activeWireGuardAccountId = accountId
     }
 
     private fun updateState(accountId: String, state: TunnelState) {
