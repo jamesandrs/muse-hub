@@ -25,6 +25,8 @@ import com.bidunnn.musehub.core.ui.feedback.ToastManager
 import com.bidunnn.musehub.core.ui.feedback.ToastSeverity
 import com.bidunnn.musehub.core.webviewengine.LinkTarget
 import com.bidunnn.musehub.core.webviewengine.SessionCookieImportParser
+import com.bidunnn.musehub.core.webviewengine.WebDiagEvent
+import com.bidunnn.musehub.core.webviewengine.WebDiagnosticsStore
 import com.bidunnn.musehub.core.webviewengine.WebViewPool
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -53,6 +55,7 @@ class WorkspaceViewModel @Inject constructor(
     private val bindingStore: ProfileNetworkBindingStore,
     private val approvalCoordinator: ApprovalCoordinator,
     private val toastManager: ToastManager,
+    private val diagnosticsStore: WebDiagnosticsStore,
 ) : ViewModel() {
     private val regionRegistry = SupportedRegionRegistry.loadBundled()
     val accounts: StateFlow<List<AccountEntity>> = accountDao.observeAll()
@@ -74,6 +77,7 @@ class WorkspaceViewModel @Inject constructor(
     val pageErrors: StateFlow<Map<String, String?>> = webViewPool.pageErrors
     val currentUrls: StateFlow<Map<String, String>> = webViewPool.currentUrls
     val tunnelStates: StateFlow<Map<String, TunnelState>> = tunnelManager.states
+    val diagnostics: StateFlow<Map<String, List<WebDiagEvent>>> = diagnosticsStore.events
 
     private val _externalPrompt = MutableStateFlow<ExternalLinkPrompt?>(null)
     val externalPrompt: StateFlow<ExternalLinkPrompt?> = _externalPrompt.asStateFlow()
@@ -125,6 +129,7 @@ class WorkspaceViewModel @Inject constructor(
     }
 
     fun setDarkMode(accountId: String, isDark: Boolean) { webViewPool.setDarkMode(accountId, isDark) }
+    fun clearDiagnostics(accountId: String) { diagnosticsStore.clear(accountId) }
     fun reload(accountId: String) { webViewPool.reload(accountId) }
     fun goHome(accountId: String) { webViewPool.clearSnapshotAndGoHome(accountId) }
     fun park(accountId: String) { webViewPool.park(accountId) }

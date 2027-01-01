@@ -14,6 +14,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Parcel
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
@@ -64,6 +65,7 @@ class WebViewPool @Inject constructor(
     private val downloadWriter: SafDownloadWriter,
     private val clock: Clock,
     private val appStateTracker: AppStateTracker,
+    private val diagnosticsStore: WebDiagnosticsStore,
 ) {
     private data class Entry(
         val accountId: String,
@@ -172,6 +174,11 @@ class WebViewPool @Inject constructor(
             onCompleted = { rec -> mainHandler.post { onDownloadComplete?.invoke(account.id, rec) } },
             onFailed = { msg -> mainHandler.post { onDownloadError?.invoke(account.id, msg) } },
             onActiveCountChanged = { count -> updateDownloadCount(account.id, count) },
+        )
+        WebDiagnosticsBridge.attachBeforeFirstLoad(
+            webView = webView,
+            accountId = account.id,
+            store = diagnosticsStore,
         )
 
         webView.webViewClient = buildClient(account.id, profile)
@@ -392,17 +399,32 @@ class WebViewPool @Inject constructor(
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val url = request.url.toString()
             if (url != "about:blank" && shouldBlockEgress?.invoke(accountId) == true) {
+                diagnosticsStore.record(
+                    accountId,
+                    WebDiagEvent(WebDiagKind.BLOCKED_EGRESS, System.currentTimeMillis(), WebDiagRedactor.hostOf(url), ""),
+                )
                 return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
             }
             return null
         }
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             handler.cancel()
+            val host = WebDiagRedactor.hostOf(error.url)
+            diagnosticsStore.record(accountId, WebDiagEvent(WebDiagKind.SSL_ERROR, System.currentTimeMillis(), host, ""))
             _pageErrors.value = _pageErrors.value.toMutableMap().apply {
-                put(accountId, "SSL error on ${error.url} — enable WARP/VPN")
+                put(accountId, "SSL error on $host — enable WARP/VPN")
             }
         }
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+            diagnosticsStore.record(
+                accountId,
+                WebDiagEvent(
+                    WebDiagKind.HTTP_ERROR,
+                    System.currentTimeMillis(),
+                    WebDiagRedactor.hostOf(request.url.toString()),
+                    "HTTP ${errorResponse.statusCode}",
+                ),
+            )
             if (request.isForMainFrame && errorResponse.statusCode >= 400) {
                 _pageErrors.value = _pageErrors.value.toMutableMap().apply {
                     put(accountId, "HTTP ${errorResponse.statusCode} on ${request.url.host}")
@@ -429,8 +451,17 @@ class WebViewPool @Inject constructor(
             }
         }
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-            if (!request.isForMainFrame) return
             val desc = error.description?.toString().orEmpty()
+            diagnosticsStore.record(
+                accountId,
+                WebDiagEvent(
+                    WebDiagKind.NET_ERROR,
+                    System.currentTimeMillis(),
+                    WebDiagRedactor.hostOf(request.url.toString()),
+                    WebDiagRedactor.netErrorDetail(error.errorCode, desc),
+                ),
+            )
+            if (!request.isForMainFrame) return
             if (GoogleSsoDetector.isDisallowedUserAgentError(desc)) {
                 onGoogleSsoBlocked?.invoke(accountId, request.url.toString())
                 return
@@ -457,6 +488,21 @@ class WebViewPool @Inject constructor(
     }
 
     private fun buildChromeClient(accountId: String, profile: Profile, parent: WebView): WebChromeClient = object : WebChromeClient() {
+        override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
+            val level = msg.messageLevel()
+            if (level == ConsoleMessage.MessageLevel.ERROR || level == ConsoleMessage.MessageLevel.WARNING) {
+                diagnosticsStore.record(
+                    accountId,
+                    WebDiagEvent(
+                        WebDiagKind.CONSOLE_ERROR,
+                        System.currentTimeMillis(),
+                        WebDiagRedactor.hostOf(msg.sourceId()),
+                        WebDiagRedactor.consoleCategory(msg.message()),
+                    ),
+                )
+            }
+            return true
+        }
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             _loadingProgress.value = _loadingProgress.value.toMutableMap().apply { put(accountId, newProgress) }
         }

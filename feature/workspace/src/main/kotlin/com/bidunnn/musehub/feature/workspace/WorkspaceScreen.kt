@@ -59,8 +59,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bidunnn.musehub.core.database.AccountEntity
 import com.bidunnn.musehub.core.database.AutoApproveLevel
@@ -74,6 +79,7 @@ import com.bidunnn.musehub.core.ui.components.QuotaRingAvatar
 import com.bidunnn.musehub.core.ui.theme.MuseHubTextStyles
 import com.bidunnn.musehub.core.ui.theme.MuseHubTheme
 import com.bidunnn.musehub.core.webviewengine.IsolationModeGuard
+import com.bidunnn.musehub.core.webviewengine.WebDiagEvent
 
 private val WorkspacePalette = listOf(
     Color(0xFF3E5C52), Color(0xFF2E547A), Color(0xFF6B5344),
@@ -110,6 +116,7 @@ fun WorkspaceRoute(
     val currentHost = currentUrlMap[accountId]?.removePrefix("https://")?.substringBefore("/").orEmpty()
 
     var showQuickSheet by remember { mutableStateOf(false) }
+    var showDiagSheet by remember { mutableStateOf(false) }
     var showDownloadsSheet by remember { mutableStateOf(false) }
     var showImportSession by remember { mutableStateOf(false) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
@@ -280,6 +287,23 @@ fun WorkspaceRoute(
                 onImportSession = { showQuickSheet = false; showImportSession = true },
                 onLevelChange = { lvl -> viewModel.setAutoApproveLevel(account, lvl) },
                 onWatchChange = { w -> viewModel.setWatched(account, w) },
+                onDiagnostics = { showQuickSheet = false; showDiagSheet = true },
+            )
+        }
+    }
+
+    if (showDiagSheet && account != null) {
+        val diagEvents by viewModel.diagnostics.collectAsStateWithLifecycle()
+        ModalBottomSheet(
+            onDismissRequest = { showDiagSheet = false },
+            containerColor = colors.bgSurface,
+            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        ) {
+            WebDiagSheetContent(
+                accountName = account.displayName,
+                events = diagEvents[account.id].orEmpty(),
+                onCopy = { copyDiagLog(context, diagEvents[account.id].orEmpty()) },
+                onClear = { viewModel.clearDiagnostics(account.id) },
             )
         }
     }
@@ -331,6 +355,7 @@ private fun QuickAccountSheetContent(
     onImportSession: () -> Unit,
     onLevelChange: (AutoApproveLevel) -> Unit,
     onWatchChange: (Boolean) -> Unit,
+    onDiagnostics: () -> Unit,
 ) {
     val colors = MuseHubTheme.colors
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -373,6 +398,7 @@ private fun QuickAccountSheetContent(
         SheetRow("Import session (JSON)", color = colors.statusOk, onClick = onImportSession)
         SheetRow("Region & device spoof", onClick = onOpenSpoof)
         SheetRow("Network & WARP / proxy", onClick = onOpenNetwork)
+        SheetRow("WebView diagnostics", onClick = onDiagnostics)
         SheetRow("Return to Hub (keep warm)", onClick = onKeepWarmHome)
         SheetRow("Sleep & keep login (free RAM)", color = colors.statusDanger, onClick = onSleepAndClose)
         Spacer(Modifier.height(16.dp))
@@ -406,4 +432,50 @@ private fun DownloadsSheetContent(downloads: List<DownloadRecordEntity>, onOpen:
         }
         Spacer(Modifier.height(16.dp))
     }
+}
+
+@Composable
+private fun WebDiagSheetContent(accountName: String, events: List<WebDiagEvent>, onCopy: () -> Unit, onClear: () -> Unit) {
+    val colors = MuseHubTheme.colors
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("WebView diagnostics", style = MuseHubTextStyles.SubTitle, color = colors.textPrimary)
+        Text("$accountName · redacted · last 50 events", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).background(colors.bgWell).clickable(onClick = onCopy), contentAlignment = Alignment.Center) {
+                Text("Copy redacted log", style = MuseHubTextStyles.Control, color = colors.textPrimary)
+            }
+            Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(8.dp)).background(colors.bgWell).clickable(onClick = onClear), contentAlignment = Alignment.Center) {
+                Text("Clear", style = MuseHubTextStyles.Control, color = colors.textPrimary)
+            }
+        }
+        if (events.isEmpty()) {
+            Text("No WebView errors captured. Open the failing Space, then return here.", style = MuseHubTextStyles.Body, color = colors.textSecondary)
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                events.forEach { e ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = "${e.kind.name} ${e.host} ${e.detail}" },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("${diagTime(e.atMs)} · ${e.kind.name} · ", style = MuseHubTextStyles.Control, color = colors.textPrimary)
+                        Text(e.host, style = MuseHubTextStyles.MonoData, color = colors.textSecondary, maxLines = 1)
+                        Text(" · ", style = MuseHubTextStyles.Meta, color = colors.textTertiary)
+                        Text(e.detail, style = MuseHubTextStyles.MonoData, color = colors.textSecondary, maxLines = 2)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+private fun diagTime(atMs: Long): String =
+    DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(atMs))
+
+private fun copyDiagLog(context: Context, events: List<WebDiagEvent>) {
+    val lines = events.map { e ->
+        "${Instant.ofEpochMilli(e.atMs)} ${e.kind.name} ${e.host} ${e.detail}"
+    }
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    cm.setPrimaryClip(ClipData.newPlainText("webview-diag", lines.joinToString("\n")))
 }
