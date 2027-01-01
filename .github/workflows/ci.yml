@@ -62,8 +62,49 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      - name: Decode signing keystore (if configured)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/cicd.keystore"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/cicd.keystore" >> "$GITHUB_ENV"
+            echo "CI signing keystore decoded; debug APK signed V1+V2+V3."
+          else
+            echo "::notice::Signing secrets not available (e.g. fork PR); debug APK uses default Android debug key."
+          fi
+
       - name: Run unit tests, lint & debug build
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ env.KEYSTORE_PATH }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew testDebugUnitTest lintDebug assembleDebug --stacktrace
+
+      - name: Verify debug APK signatures (V1+V2+V3)
+        if: ${{ env.KEYSTORE_PATH != '' }}
+        run: |
+          set -euo pipefail
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -n1)
+          APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          # apksigner verify reports only the scheme applicable to the SDK range,
+          # so assert each scheme on its own range: V1 (21-23), V2 (24-27), V3 (default/minSdk).
+          echo "== default (minSdk) =="
+          OUT=$("$APKSIGNER" verify --print-certs -v "$APK"); echo "$OUT"
+          echo "$OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+          echo "== API 21-27 (V1+V2) =="
+          OUT=$("$APKSIGNER" verify --min-sdk-version 21 --max-sdk-version 27 -v "$APK"); echo "$OUT"
+          echo "$OUT" | grep -q "Verified using v1 scheme (JAR signing): true"
+          echo "$OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
+          echo "Debug APK verified: V1+V2+V3."
+
+      - name: Clean up decoded keystore
+        if: ${{ always() }}
+        run: rm -f "$RUNNER_TEMP/cicd.keystore"
 
       - name: Upload test & lint reports
         if: ${{ !cancelled() }}

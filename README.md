@@ -116,10 +116,10 @@ Release build (with R8 full mode and ABI splits):
 
 GitHub Actions workflows live under `.github/workflows/`:
 
-- **`ci.yml`** — Runs on pushes to `main` and pull requests (`testDebugUnitTest`, `lintDebug`, `assembleDebug`). Uploads test/lint reports even on failure and retains the debug APK artifact.
-- **`release.yml`** — Runs on tags matching `v*.*.*` (or manual `workflow_dispatch`). Verifies tests and lint, builds release APK(s), generates `SHA256SUMS.txt`, and publishes a GitHub Release.
+- **`ci.yml`** — Runs on pushes to `main` and pull requests (`testDebugUnitTest`, `lintDebug`, `assembleDebug`). Uploads test/lint reports even on failure and retains the debug APK artifact. When signing secrets are present (non-fork runs), the debug APK is signed V1+V2+V3 with the shared `cicd` keystore and verified with `apksigner`; fork PRs fall back to the default Android debug key.
+- **`release.yml`** — Runs on tags matching `v*.*.*` (or manual `workflow_dispatch`). Verifies tests and lint, builds release APK(s), generates `SHA256SUMS.txt`, and publishes a GitHub Release. Signing secrets are **required** — unsigned release builds fail fast.
 
-To enable **signed release APKs** in CI, configure these repository secrets:
+Signed CI builds use one shared keystore (`cicd` signing config, V1+V2+V3; V4 not enabled) for both debug and release:
 
 | Secret | Description |
 |---|---|
@@ -128,7 +128,7 @@ To enable **signed release APKs** in CI, configure these repository secrets:
 | `ANDROID_KEY_ALIAS` | Signing key alias |
 | `ANDROID_KEY_PASSWORD` | Private key password |
 
-If those secrets are not configured, `release.yml` falls back to building unsigned release APKs and logs a clear notice.
+**Status: configured** (4 repository secrets set via `gh secret set`). Back up the local keystore (`~/.android/muse-hub.keystore`) and its password offline — losing both means published installs can never be updated.
 
 ---
 

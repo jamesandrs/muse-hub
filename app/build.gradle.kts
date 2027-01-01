@@ -35,11 +35,17 @@ android {
 
     signingConfigs {
         if (hasSigning) {
-            create("release") {
+            // Shared CI identity for debug + release: stable installs across CI artifacts.
+            // Secrets come from GitHub Actions env in CI, or local env for manual builds.
+            // V4 intentionally not enabled (only V1+V2+V3 requested).
+            create("cicd") {
                 storeFile = file(ksPath)
                 storePassword = ksPass
                 keyAlias = kAlias
                 keyPassword = kPass
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
@@ -48,6 +54,7 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             isMinifyEnabled = false
+            if (hasSigning) signingConfig = signingConfigs.getByName("cicd")
         }
         release {
             isMinifyEnabled = true
@@ -56,7 +63,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            if (hasSigning) signingConfig = signingConfigs.getByName("release")
+            if (hasSigning) signingConfig = signingConfigs.getByName("cicd")
         }
     }
 

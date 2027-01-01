@@ -63,7 +63,7 @@ jobs:
       - name: Verify unit tests & lint
         run: ./gradlew testDebugUnitTest lintDebug --stacktrace
 
-      - name: Decode signing keystore (if configured)
+      - name: Decode signing keystore (required)
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -74,7 +74,8 @@ jobs:
             echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.jks"
             echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
           else
-            echo "::warning::Signing secrets not configured; building unsigned release APKs."
+            echo "::error::Signing secrets not configured; refusing to build unsigned release APKs."
+            exit 1
           fi
 
       - name: Assemble Release APK(s)
@@ -84,6 +85,23 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --stacktrace
+
+      - name: Verify release APK signatures (V1+V2+V3)
+        run: |
+          set -euo pipefail
+          APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          # apksigner verify reports only the scheme applicable to the SDK range,
+          # so assert each scheme on its own range: V1 (21-23), V2 (24-27), V3 (default/minSdk).
+          for APK in $(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" -type f); do
+            echo "== default (minSdk): $APK =="
+            OUT=$("$APKSIGNER" verify --print-certs -v "$APK"); echo "$OUT"
+            echo "$OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+            echo "== API 21-27 (V1+V2): $APK =="
+            OUT=$("$APKSIGNER" verify --min-sdk-version 21 --max-sdk-version 27 -v "$APK"); echo "$OUT"
+            echo "$OUT" | grep -q "Verified using v1 scheme (JAR signing): true"
+            echo "$OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
+            echo "Release APK verified V1+V2+V3: $APK"
+          done
 
       - name: Verify 16 KB page alignment & generate SHA-256 sums
         run: |
