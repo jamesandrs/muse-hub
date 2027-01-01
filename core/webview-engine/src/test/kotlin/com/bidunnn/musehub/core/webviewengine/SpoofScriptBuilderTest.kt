@@ -45,4 +45,25 @@ class SpoofScriptBuilderTest {
         assertFalse(js.contains(" \"Quoted\" "))
         assertEquals("change my timezone to Asia/Tokyo", SpoofScriptBuilder.timezoneSyncPrompt(jp.ianaTimezone))
     }
+
+    @Test fun webrtcWrapperPreservesPrototypeReportsDiagAndGatesRelayOnVerified() {
+        val cfg = SpoofConfig.forRegion(jp)
+        assertTrue(cfg.webRtcRelayOnly)
+        val js = SpoofScriptBuilder.build(cfg, jp, sessionSeed = 42L)
+        assertTrue(js.contains("__mhTunnelVerified"))
+        assertTrue(js.contains("generateCertificate"))
+        assertTrue(js.contains("typ host"))
+        assertTrue(js.contains("__mhDiag"))
+        assertTrue(js.contains("window.__mhTunnelVerified!==true"))
+        assertTrue(js.contains("_PC.prototype"))
+        assertTrue(js.contains("iceTransportPolicy"))
+    }
+
+    @Test fun relayOnlyOffBuildsWithoutRelayGate() {
+        val cfg = SpoofConfig.forRegion(jp).copy(webRtcRelayOnly = false)
+        val js = SpoofScriptBuilder.build(cfg, jp, sessionSeed = 42L)
+        assertFalse("relay gate must be absent when relay-only is off", js.contains("iceTransportPolicy"))
+        assertFalse("host filtering must be absent when relay-only is off", js.contains("typ host"))
+        assertTrue(js.contains("__mhTunnelVerified"))
+    }
 }

@@ -117,6 +117,13 @@ class WorkspaceViewModel @Inject constructor(
         }
         webViewPool.onDownloadComplete = { _, rec -> toastManager.show("Saved ${rec.filename}", ToastSeverity.SUCCESS) }
         webViewPool.onDownloadError = { _, msg -> toastManager.show(msg, ToastSeverity.ERROR) }
+        viewModelScope.launch {
+            tunnelManager.states.collect { states ->
+                states.forEach { (id, state) ->
+                    webViewPool.setTunnelVerified(id, state is TunnelState.VerifiedConnected)
+                }
+            }
+        }
     }
 
     fun setFileChooserHandler(handler: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean)?) {
@@ -125,6 +132,7 @@ class WorkspaceViewModel @Inject constructor(
 
     fun acquireWebView(account: AccountEntity, hostContext: Context, canvasColorInt: Int, isDark: Boolean): WebView? {
         viewModelScope.launch { if (account.isSleeping) accountDao.setSleeping(account.id, false) }
+        webViewPool.setTunnelVerified(account.id, tunnelManager.stateFor(account.id) is TunnelState.VerifiedConnected)
         return webViewPool.acquire(account, hostContext, canvasColorInt, isDark)
     }
 

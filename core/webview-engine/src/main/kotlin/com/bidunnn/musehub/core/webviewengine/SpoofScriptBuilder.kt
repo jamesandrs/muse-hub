@@ -38,6 +38,7 @@ object SpoofScriptBuilder {
 
         val sb = StringBuilder()
         sb.append("(function(){if(window.__mhSpoofed)return;window.__mhSpoofed=true;")
+        sb.append("if(window.__mhTunnelVerified===undefined){window.__mhTunnelVerified=false;}")
         sb.append("function def(o,k,v){try{Object.defineProperty(o,k,{get:function(){return v;},configurable:true});}catch(e){}}")
         sb.append("def(navigator,\"userAgent\",$uaJson);")
         sb.append("def(navigator,\"platform\",$platJson);")
@@ -64,7 +65,26 @@ object SpoofScriptBuilder {
         }
         if (config.webRtcRelayOnly) {
             sb.append("var _PC=window.RTCPeerConnection||window.webkitRTCPeerConnection;")
-            sb.append("if(_PC){var _Wrapped=function(c,o){c=Object.assign({},c,{iceTransportPolicy:\"relay\"});return new _PC(c,o);};_Wrapped.prototype=_PC.prototype;window.RTCPeerConnection=_Wrapped;}")
+            sb.append("if(_PC){var _relayOnly=${config.webRtcRelayOnly};")
+            sb.append("var _Wrapped=function(c,o){")
+            sb.append("var cfg=Object.assign({},c);")
+            sb.append("if(_relayOnly && window.__mhTunnelVerified!==true){cfg.iceTransportPolicy=\"relay\";}")
+            sb.append("var pc=new _PC(cfg,o);")
+            sb.append("if(_relayOnly && window.__mhTunnelVerified===true){")
+            sb.append("var _skipHost=function(ev){try{var line=String((ev&&ev.candidate&&ev.candidate.candidate)||\"\");return line.indexOf(\"typ host\")>=0;}catch(e){return false;}};")
+            sb.append("var _origAdd=pc.addEventListener;")
+            sb.append("pc.addEventListener=function(t,fn,o2){if(t===\"icecandidate\"){var w=function(ev){if(!_skipHost(ev)){fn.call(this,ev);}};return _origAdd.call(pc,t,w,o2);}return _origAdd.call(pc,t,fn,o2);};")
+            sb.append("try{Object.defineProperty(pc,\"onicecandidate\",{configurable:true,get:function(){return pc.__mhIceFn;},set:function(fn){pc.__mhIceFn=(fn&&function(ev){if(!_skipHost(ev)){fn.call(pc,ev);}})||null;}});}catch(e){}")
+            sb.append("}")
+            sb.append("if(window.__mhDiag){")
+            sb.append("pc.addEventListener(\"iceconnectionstatechange\",function(){try{var s=pc.iceConnectionState;if(s===\"failed\"||s===\"disconnected\"){window.__mhDiag({kind:\"webrtc_state\",host:location.host,detail:s});}}catch(e){}});")
+            sb.append("pc.addEventListener(\"connectionstatechange\",function(){try{var s=pc.connectionState;if(s===\"failed\"||s===\"disconnected\"){window.__mhDiag({kind:\"webrtc_state\",host:location.host,detail:s});}}catch(e){}});")
+            sb.append("pc.addEventListener(\"icecandidateerror\",function(ev){try{window.__mhDiag({kind:\"webrtc_state\",host:location.host,detail:\"ice_error \"+ev.errorCode});}catch(e){}});")
+            sb.append("}")
+            sb.append("return pc;};")
+            sb.append("_Wrapped.prototype=_PC.prototype;")
+            sb.append("try{_Wrapped.generateCertificate=_PC.generateCertificate;}catch(e){}")
+            sb.append("window.RTCPeerConnection=_Wrapped;}")
         }
         if (config.canvasNoiseEnabled) {
             val n = ((sessionSeed % 3L) + 1L).toInt()

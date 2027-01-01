@@ -95,6 +95,8 @@ class WebViewPool @Inject constructor(
     private val _pageErrors = MutableStateFlow<Map<String, String?>>(emptyMap())
     val pageErrors: StateFlow<Map<String, String?>> = _pageErrors.asStateFlow()
 
+    private val tunnelVerifiedByAccount = mutableMapOf<String, Boolean>()
+
     private val _currentUrls = MutableStateFlow<Map<String, String>>(emptyMap())
     val currentUrls: StateFlow<Map<String, String>> = _currentUrls.asStateFlow()
 
@@ -155,6 +157,11 @@ class WebViewPool @Inject constructor(
             if (spoofJs.isNotEmpty()) {
                 WebViewCompat.addDocumentStartJavaScript(webView, spoofJs, setOf("https://muse.ai", "https://*.muse.ai"))
             }
+            WebViewCompat.addDocumentStartJavaScript(
+                webView,
+                "window.__mhTunnelVerified=${tunnelVerifiedByAccount[account.id] == true};",
+                setOf("https://muse.ai", "https://*.muse.ai"),
+            )
         }
         // Register WebMessageListeners strictly BEFORE first loadUrl/restoreState (Chromium #590820323)
         ApprovalBridge.attachBeforeFirstLoad(
@@ -276,6 +283,14 @@ class WebViewPool @Inject constructor(
                 ApprovalBridge.rescan(entry.webView)
                 if (entry.webView.parent == null) attachDetachedWatchedToHost()
             }
+        }
+    }
+
+    @UiThread
+    fun setTunnelVerified(accountId: String, verified: Boolean) {
+        tunnelVerifiedByAccount[accountId] = verified
+        mainHandler.post {
+            entries[accountId]?.webView?.evaluateJavascript("window.__mhTunnelVerified=$verified;", null)
         }
     }
 
