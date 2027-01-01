@@ -164,7 +164,7 @@ Vertical order from top to bottom:
   - Standard approval card (`bg.surface`, `status.reviewBorder` outline): avatar, account, relative time + `Unopened card in bg`, category chip (`Upload`, `Browse`, `Action`), mono host well, `Allow` · `Always allow` · `Deny`.
   - Hard-blocked payment/checkout/delete card (`status.danger` border): padlock icon, `Hard Safety Guard · Manual only`, `status.dangerContainer` host well (`stripe.com · $49.00`), **`Review in <Account>`** · **`Deny`** *(never `Allow`)*.
 - **`Agent radar` KPI Card:** 4 equal columns divided by vertical hairlines — `Working` · `Review` · `Blocked` · `Sleeping` (`tnum`).
-- **`Recent audit log`:** Chronological rows showing account, host/action, source badge (`Auto L2`, `Auto L3`, `Manual`, `Blocked`), and 1-tap `Undo` / `Revoke`.
+- **`Recent audit log`:** Chronological rows showing account + `toolAction` + timestamp (`HH:mm:ss`, `tnum`); safe target (`repository · branch · path`) with ellipsis; decision pill (`ALLOW`, `ALWAYS_ALLOW`, `DENY`, `SKIP`, `BLOCKED`, `FAILED`) + trigger badge (`bg`, `serial`, `stack n/m`, `toggle`); `Revoke trust` only when a trust rule was created; expandable diagnostics with `Copy diagnostic JSON (redacted)`; filters `All / Allowed / Skipped / Blocked / Failed` and `Copy recent log (redacted)`. Hard-blocked cards log `BLOCKED` and safe cards continue.
 
 ### 6.4 Split View (`1×2` / `2×1` Live Monitor)
 - Header (`48dp`): `← Split view` · layout toggle (`1×2` / `2×1` / `2×2` tablet) · live `RAM` usage bar (`2.1 / 4.0 GB`).
