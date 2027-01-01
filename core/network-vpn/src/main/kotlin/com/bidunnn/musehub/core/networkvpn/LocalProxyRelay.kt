@@ -24,6 +24,8 @@ class LocalProxyRelay(
     private val upstream: ParsedProxy,
     private val requestedPort: Int = 0,
     private val onAuthFailure: ((String) -> Unit)? = null,
+    private val headerTimeoutMs: Int = 20_000,
+    private val establishedReadTimeoutMs: Int = 0,
 ) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var serverSocket: ServerSocket? = null
@@ -63,7 +65,7 @@ class LocalProxyRelay(
 
     private fun handleClient(client: Socket) {
         client.use { c ->
-            c.soTimeout = 20_000
+            c.soTimeout = headerTimeoutMs
             val cIn = c.getInputStream()
             val cOut = c.getOutputStream()
             val headerBytes = readHttpHeaders(cIn) ?: return
@@ -78,7 +80,7 @@ class LocalProxyRelay(
                 return
             }
             val remote = try {
-                openUpstream(destHost, destPort)
+                openUpstream(method, destHost, destPort)
             } catch (e: ProxyAuthException) {
                 onAuthFailure?.invoke(e.message ?: "Proxy auth failed")
                 cOut.write("HTTP/1.1 407 Proxy Authentication Required${crlf}Connection: close${crlf}${crlf}".toByteArray())
@@ -88,16 +90,21 @@ class LocalProxyRelay(
                 return
             }
             remote.use { r ->
-                r.soTimeout = 60_000
                 val rIn = r.getInputStream()
                 val rOut = r.getOutputStream()
                 if (method == "CONNECT") {
                     cOut.write("HTTP/1.1 200 Connection Established${crlf}${crlf}".toByteArray())
                     cOut.flush()
                 } else {
-                    rOut.write(headerBytes)
+                    val outgoing = when {
+                        upstream.kind == TunnelKind.SOCKS5 -> rewriteOriginForm(headerBytes)
+                        else -> headerBytes
+                    }
+                    rOut.write(outgoing)
                     rOut.flush()
                 }
+                c.soTimeout = establishedReadTimeoutMs
+                r.soTimeout = establishedReadTimeoutMs
                 val pump = scope.launch { pipe(cIn, rOut) }
                 pipe(rIn, cOut)
                 pump.cancel()
@@ -105,17 +112,17 @@ class LocalProxyRelay(
         }
     }
 
-    private fun openUpstream(destHost: String, destPort: Int): Socket {
+    private fun openUpstream(method: String, destHost: String, destPort: Int): Socket {
         val raw = Socket().apply {
             connect(InetSocketAddress(upstream.host, upstream.port), 12_000)
             soTimeout = 15_000
         }
         return when (upstream.kind) {
             TunnelKind.SOCKS5 -> raw.also { negotiateSocks5(it, destHost, destPort) }
-            TunnelKind.HTTP -> raw.also { negotiateHttpConnect(it, destHost, destPort) }
+            TunnelKind.HTTP -> if (method == "CONNECT") raw.also { negotiateHttpConnect(it, destHost, destPort) } else raw
             TunnelKind.HTTPS -> {
                 val tls = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw, upstream.host, upstream.port, true)
-                tls.also { negotiateHttpConnect(it, destHost, destPort) }
+                if (method == "CONNECT") tls.also { negotiateHttpConnect(it, destHost, destPort) } else tls
             }
             else -> { raw.close(); error("Unsupported relay upstream: ${upstream.kind}") }
         }
@@ -195,8 +202,12 @@ class LocalProxyRelay(
 
     private fun parseTarget(method: String, target: String): Pair<String, Int>? {
         if (method == "CONNECT") {
-            val host = target.substringBeforeLast(":")
+            val hostRaw = target.substringBeforeLast(":")
             val port = target.substringAfterLast(":").toIntOrNull() ?: 443
+            val host = when {
+                hostRaw.startsWith("[") && hostRaw.endsWith("]") -> hostRaw.substring(1, hostRaw.length - 1)
+                else -> hostRaw
+            }
             return if (host.isBlank() || port !in 1..65535) null else host to port
         }
         val withoutScheme = target.substringAfter("://", target)
@@ -204,6 +215,24 @@ class LocalProxyRelay(
         val host = authority.substringBefore(":")
         val port = if (authority.contains(":")) authority.substringAfter(":").toIntOrNull() ?: 80 else 80
         return if (host.isBlank() || port !in 1..65535) null else host to port
+    }
+
+    private fun rewriteOriginForm(headerBytes: ByteArray): ByteArray {
+        val text = headerBytes.toString(Charsets.ISO_8859_1)
+        val first = text.lineSequence().firstOrNull() ?: return headerBytes
+        val parts = first.split(" ")
+        if (parts.size < 2) return headerBytes
+        val target = parts[1]
+        if (!target.startsWith("http://") && !target.startsWith("https://")) return headerBytes
+        val afterScheme = target.substringAfter("://")
+        val slash = afterScheme.indexOf('/')
+        val pathQuery = if (slash >= 0) afterScheme.substring(slash) else "/"
+        val version = parts.getOrNull(2) ?: "HTTP/1.1"
+        val newFirst = "${parts[0]} $pathQuery $version"
+        val idx = text.indexOf(first)
+        if (idx < 0) return headerBytes
+        val newText = text.substring(0, idx) + newFirst + text.substring(idx + first.length)
+        return newText.toByteArray(Charsets.ISO_8859_1)
     }
 
     private fun readHttpHeaders(inp: InputStream): ByteArray? {

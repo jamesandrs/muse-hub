@@ -26,6 +26,9 @@ class TunnelManager @Inject constructor(
 
     private val _lastAuthError = MutableStateFlow<String?>(null)
     val lastAuthError: StateFlow<String?> = _lastAuthError.asStateFlow()
+    private val _activeProxyEndpoint = MutableStateFlow<LocalProxyEndpoint?>(null)
+    val activeProxyEndpoint: StateFlow<LocalProxyEndpoint?> = _activeProxyEndpoint.asStateFlow()
+    private var activeProxyAccountId: String? = null
     private var activeWireGuardAccountId: String? = null
 
     private val candidateWarpEndpoints = listOf(
@@ -178,6 +181,8 @@ class TunnelManager @Inject constructor(
         }
         updateState(accountId, finalState)
         return if (finalState is TunnelState.VerifiedConnected) {
+            _activeProxyEndpoint.value = ep
+            activeProxyAccountId = accountId
             AppResult.Success(ep)
         } else {
             AppResult.Failure(AppError.Network((finalState as TunnelState.FailedBlocked).reason))
@@ -220,6 +225,10 @@ class TunnelManager @Inject constructor(
         endpoints.remove(accountId)
         _lastAuthError.value = null
         updateState(accountId, TunnelState.Idle)
+        if (activeProxyAccountId == accountId) {
+            _activeProxyEndpoint.value = null
+            activeProxyAccountId = null
+        }
         if (activeWireGuardAccountId == accountId) {
             wireGuardEngine.stop()
             activeWireGuardAccountId = null
