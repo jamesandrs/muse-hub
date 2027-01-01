@@ -1,0 +1,1084 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 6,
+    "identityHash": "0a186f2c11dbe7f05e1d99ea4ec641f0",
+    "entities": [
+      {
+        "tableName": "accounts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `displayName` TEXT NOT NULL, `folderId` TEXT, `sortOrder` INTEGER NOT NULL, `avatarUri` TEXT, `avatarLocalPath` TEXT, `avatarSourceUrl` TEXT, `avatarSource` TEXT NOT NULL, `avatarFetchedAtMs` INTEGER, `avatarFetchFailedAtMs` INTEGER, `avatarFailureCount` INTEGER NOT NULL, `avatarStyle` TEXT NOT NULL, `profileKey` TEXT NOT NULL, `isolationMode` TEXT NOT NULL, `assignedSlotIndex` INTEGER, `isPinnedKeepAlive` INTEGER NOT NULL, `isSleeping` INTEGER NOT NULL, `isWatched` INTEGER NOT NULL, `autoApproveLevel` TEXT NOT NULL, `lastChatUrl` TEXT NOT NULL, `lastSnippet` TEXT NOT NULL, `lastActiveAtEpochMs` INTEGER NOT NULL, `lastAuthState` TEXT NOT NULL, `quotaWeeklyPercent` INTEGER, `quotaBonusText` TEXT, `quotaResetAtUtcMs` INTEGER, `quotaFetchedAtMs` INTEGER, `regionPresetId` TEXT NOT NULL, `spoofConfigJson` TEXT NOT NULL, `tunnelConfigId` TEXT, `vpnConflictPolicy` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "displayName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "folderId",
+            "columnName": "folderId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "sortOrder",
+            "columnName": "sortOrder",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "avatarUri",
+            "columnName": "avatarUri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "avatarLocalPath",
+            "columnName": "avatarLocalPath",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "avatarSourceUrl",
+            "columnName": "avatarSourceUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "avatarSource",
+            "columnName": "avatarSource",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "avatarFetchedAtMs",
+            "columnName": "avatarFetchedAtMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "avatarFetchFailedAtMs",
+            "columnName": "avatarFetchFailedAtMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "avatarFailureCount",
+            "columnName": "avatarFailureCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "avatarStyle",
+            "columnName": "avatarStyle",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "profileKey",
+            "columnName": "profileKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isolationMode",
+            "columnName": "isolationMode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "assignedSlotIndex",
+            "columnName": "assignedSlotIndex",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "isPinnedKeepAlive",
+            "columnName": "isPinnedKeepAlive",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isSleeping",
+            "columnName": "isSleeping",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isWatched",
+            "columnName": "isWatched",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "autoApproveLevel",
+            "columnName": "autoApproveLevel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastChatUrl",
+            "columnName": "lastChatUrl",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSnippet",
+            "columnName": "lastSnippet",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastActiveAtEpochMs",
+            "columnName": "lastActiveAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastAuthState",
+            "columnName": "lastAuthState",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "quotaWeeklyPercent",
+            "columnName": "quotaWeeklyPercent",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "quotaBonusText",
+            "columnName": "quotaBonusText",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "quotaResetAtUtcMs",
+            "columnName": "quotaResetAtUtcMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "quotaFetchedAtMs",
+            "columnName": "quotaFetchedAtMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "regionPresetId",
+            "columnName": "regionPresetId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "spoofConfigJson",
+            "columnName": "spoofConfigJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tunnelConfigId",
+            "columnName": "tunnelConfigId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "vpnConflictPolicy",
+            "columnName": "vpnConflictPolicy",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "createdAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_accounts_profileKey",
+            "unique": true,
+            "columnNames": [
+              "profileKey"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_accounts_profileKey` ON `${TABLE_NAME}` (`profileKey`)"
+          },
+          {
+            "name": "index_accounts_folderId",
+            "unique": false,
+            "columnNames": [
+              "folderId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_accounts_folderId` ON `${TABLE_NAME}` (`folderId`)"
+          },
+          {
+            "name": "index_accounts_sortOrder",
+            "unique": false,
+            "columnNames": [
+              "sortOrder"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_accounts_sortOrder` ON `${TABLE_NAME}` (`sortOrder`)"
+          }
+        ]
+      },
+      {
+        "tableName": "folders",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `sortOrder` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sortOrder",
+            "columnName": "sortOrder",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "tunnel_configs",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `accountId` TEXT, `kind` TEXT NOT NULL, `targetRegionCode` TEXT NOT NULL, `allowAnySupportedRegion` INTEGER NOT NULL, `killSwitchEnabled` INTEGER NOT NULL, `host` TEXT NOT NULL, `port` INTEGER NOT NULL, `bootstrapConfigId` TEXT, `secretRef` TEXT, `warpAccountTag` TEXT, `lastVerifiedLoc` TEXT, `lastVerifiedColo` TEXT, `lastRttMs` INTEGER, `lastVerifiedAtMs` INTEGER, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountId",
+            "columnName": "accountId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetRegionCode",
+            "columnName": "targetRegionCode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "allowAnySupportedRegion",
+            "columnName": "allowAnySupportedRegion",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "killSwitchEnabled",
+            "columnName": "killSwitchEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "host",
+            "columnName": "host",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "port",
+            "columnName": "port",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bootstrapConfigId",
+            "columnName": "bootstrapConfigId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "secretRef",
+            "columnName": "secretRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "warpAccountTag",
+            "columnName": "warpAccountTag",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastVerifiedLoc",
+            "columnName": "lastVerifiedLoc",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastVerifiedColo",
+            "columnName": "lastVerifiedColo",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastRttMs",
+            "columnName": "lastRttMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastVerifiedAtMs",
+            "columnName": "lastVerifiedAtMs",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_tunnel_configs_accountId",
+            "unique": false,
+            "columnNames": [
+              "accountId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_tunnel_configs_accountId` ON `${TABLE_NAME}` (`accountId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "approval_rules",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `accountId` TEXT NOT NULL, `category` TEXT NOT NULL, `hostPattern` TEXT NOT NULL, `includeSubdomains` INTEGER NOT NULL, `recipientScope` TEXT, `decision` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountId",
+            "columnName": "accountId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "category",
+            "columnName": "category",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hostPattern",
+            "columnName": "hostPattern",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "includeSubdomains",
+            "columnName": "includeSubdomains",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recipientScope",
+            "columnName": "recipientScope",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "decision",
+            "columnName": "decision",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "createdAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_approval_rules_accountId_category_hostPattern",
+            "unique": true,
+            "columnNames": [
+              "accountId",
+              "category",
+              "hostPattern"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_approval_rules_accountId_category_hostPattern` ON `${TABLE_NAME}` (`accountId`, `category`, `hostPattern`)"
+          }
+        ]
+      },
+      {
+        "tableName": "audit_events",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `accountId` TEXT NOT NULL, `accountDisplayName` TEXT NOT NULL DEFAULT '', `slotLabel` TEXT NOT NULL DEFAULT 'shared', `approvalId` TEXT NOT NULL, `toolAction` TEXT NOT NULL DEFAULT '', `category` TEXT NOT NULL, `targetHost` TEXT NOT NULL, `repository` TEXT, `branchRef` TEXT, `targetPath` TEXT, `summary` TEXT NOT NULL, `source` TEXT NOT NULL, `decision` TEXT NOT NULL, `policyLevel` TEXT NOT NULL DEFAULT '', `createdTrustRule` INTEGER NOT NULL DEFAULT 0, `trustRuleId` TEXT, `trustRuleScope` TEXT, `buttonMatched` TEXT, `matchStrategy` TEXT NOT NULL DEFAULT 'data-testid', `triggerSource` TEXT NOT NULL DEFAULT 'fresh_mutation', `appState` TEXT NOT NULL DEFAULT 'foreground', `visibilityState` TEXT NOT NULL DEFAULT 'visible', `queuePosition` INTEGER, `queueTotal` INTEGER, `dedupeCooldownInfo` TEXT, `outcomeStatus` TEXT NOT NULL DEFAULT 'resolved', `reason` TEXT, `errorDetail` TEXT, `durationMs` INTEGER, `timestampMs` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountId",
+            "columnName": "accountId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountDisplayName",
+            "columnName": "accountDisplayName",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "slotLabel",
+            "columnName": "slotLabel",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'shared'"
+          },
+          {
+            "fieldPath": "approvalId",
+            "columnName": "approvalId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "toolAction",
+            "columnName": "toolAction",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "category",
+            "columnName": "category",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetHost",
+            "columnName": "targetHost",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "repository",
+            "columnName": "repository",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "branchRef",
+            "columnName": "branchRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "targetPath",
+            "columnName": "targetPath",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "summary",
+            "columnName": "summary",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "decision",
+            "columnName": "decision",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "policyLevel",
+            "columnName": "policyLevel",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "createdTrustRule",
+            "columnName": "createdTrustRule",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "trustRuleId",
+            "columnName": "trustRuleId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "trustRuleScope",
+            "columnName": "trustRuleScope",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "buttonMatched",
+            "columnName": "buttonMatched",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "matchStrategy",
+            "columnName": "matchStrategy",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'data-testid'"
+          },
+          {
+            "fieldPath": "triggerSource",
+            "columnName": "triggerSource",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'fresh_mutation'"
+          },
+          {
+            "fieldPath": "appState",
+            "columnName": "appState",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'foreground'"
+          },
+          {
+            "fieldPath": "visibilityState",
+            "columnName": "visibilityState",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'visible'"
+          },
+          {
+            "fieldPath": "queuePosition",
+            "columnName": "queuePosition",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "queueTotal",
+            "columnName": "queueTotal",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "dedupeCooldownInfo",
+            "columnName": "dedupeCooldownInfo",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "outcomeStatus",
+            "columnName": "outcomeStatus",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'resolved'"
+          },
+          {
+            "fieldPath": "reason",
+            "columnName": "reason",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "errorDetail",
+            "columnName": "errorDetail",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "durationMs",
+            "columnName": "durationMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "timestampMs",
+            "columnName": "timestampMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_audit_events_approvalId",
+            "unique": true,
+            "columnNames": [
+              "approvalId"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_audit_events_approvalId` ON `${TABLE_NAME}` (`approvalId`)"
+          },
+          {
+            "name": "index_audit_events_timestampMs",
+            "unique": false,
+            "columnNames": [
+              "timestampMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_audit_events_timestampMs` ON `${TABLE_NAME}` (`timestampMs`)"
+          }
+        ]
+      },
+      {
+        "tableName": "skills_prompts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, `title` TEXT NOT NULL, `slashCommand` TEXT, `format` TEXT NOT NULL, `body` TEXT NOT NULL, `assignedAccountIdsJson` TEXT NOT NULL, `isPinned` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "slashCommand",
+            "columnName": "slashCommand",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "format",
+            "columnName": "format",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "body",
+            "columnName": "body",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "assignedAccountIdsJson",
+            "columnName": "assignedAccountIdsJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isPinned",
+            "columnName": "isPinned",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "task_board",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `accountId` TEXT NOT NULL, `title` TEXT NOT NULL, `status` TEXT NOT NULL, `linkedChatUrl` TEXT, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountId",
+            "columnName": "accountId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "linkedChatUrl",
+            "columnName": "linkedChatUrl",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "downloads",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `accountId` TEXT NOT NULL, `filename` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `bytesTotal` INTEGER NOT NULL, `bytesLoaded` INTEGER NOT NULL, `safUri` TEXT NOT NULL, `sourceKind` TEXT NOT NULL, `status` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountId",
+            "columnName": "accountId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "filename",
+            "columnName": "filename",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mimeType",
+            "columnName": "mimeType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bytesTotal",
+            "columnName": "bytesTotal",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bytesLoaded",
+            "columnName": "bytesLoaded",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "safUri",
+            "columnName": "safUri",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceKind",
+            "columnName": "sourceKind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "createdAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "daily_stats",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`dateEpochDay` INTEGER NOT NULL, `accountId` TEXT NOT NULL, `tasksRun` INTEGER NOT NULL, `autoApproved` INTEGER NOT NULL, `hardBlocked` INTEGER NOT NULL, PRIMARY KEY(`dateEpochDay`, `accountId`))",
+        "fields": [
+          {
+            "fieldPath": "dateEpochDay",
+            "columnName": "dateEpochDay",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountId",
+            "columnName": "accountId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tasksRun",
+            "columnName": "tasksRun",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "autoApproved",
+            "columnName": "autoApproved",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hardBlocked",
+            "columnName": "hardBlocked",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "dateEpochDay",
+            "accountId"
+          ]
+        }
+      },
+      {
+        "tableName": "quota_snapshots",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `accountId` TEXT NOT NULL, `weeklyFreePercent` INTEGER, `bonusRemainingValue` REAL, `bonusUnitLabel` TEXT, `bonusRawText` TEXT, `bonusPercentRemaining` INTEGER, `bonusLeftText` TEXT, `bonusNeverExpires` INTEGER NOT NULL DEFAULT 0, `bonusStale` INTEGER NOT NULL DEFAULT 0, `resetAtUtcMs` INTEGER, `sourceStatus` TEXT NOT NULL, `attributionTier` TEXT NOT NULL, `estimatedDeltaPercent` INTEGER, `capturedAtMs` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accountId",
+            "columnName": "accountId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "weeklyFreePercent",
+            "columnName": "weeklyFreePercent",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "bonusRemainingValue",
+            "columnName": "bonusRemainingValue",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "bonusUnitLabel",
+            "columnName": "bonusUnitLabel",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "bonusRawText",
+            "columnName": "bonusRawText",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "bonusPercentRemaining",
+            "columnName": "bonusPercentRemaining",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "bonusLeftText",
+            "columnName": "bonusLeftText",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "bonusNeverExpires",
+            "columnName": "bonusNeverExpires",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "bonusStale",
+            "columnName": "bonusStale",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "resetAtUtcMs",
+            "columnName": "resetAtUtcMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "sourceStatus",
+            "columnName": "sourceStatus",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attributionTier",
+            "columnName": "attributionTier",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "estimatedDeltaPercent",
+            "columnName": "estimatedDeltaPercent",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "capturedAtMs",
+            "columnName": "capturedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_quota_snapshots_accountId_capturedAtMs",
+            "unique": false,
+            "columnNames": [
+              "accountId",
+              "capturedAtMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_quota_snapshots_accountId_capturedAtMs` ON `${TABLE_NAME}` (`accountId`, `capturedAtMs`)"
+          }
+        ]
+      },
+      {
+        "tableName": "quota_attribution_items",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `snapshotId` TEXT NOT NULL, `bucketKind` TEXT NOT NULL, `label` TEXT NOT NULL, `remainingValue` REAL, `limitValue` REAL, `unitLabel` TEXT, `percentRemaining` INTEGER, `isEstimated` INTEGER NOT NULL, `sortOrder` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`snapshotId`) REFERENCES `quota_snapshots`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "snapshotId",
+            "columnName": "snapshotId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bucketKind",
+            "columnName": "bucketKind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "label",
+            "columnName": "label",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remainingValue",
+            "columnName": "remainingValue",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "limitValue",
+            "columnName": "limitValue",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "unitLabel",
+            "columnName": "unitLabel",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "percentRemaining",
+            "columnName": "percentRemaining",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "isEstimated",
+            "columnName": "isEstimated",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sortOrder",
+            "columnName": "sortOrder",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_quota_attribution_items_snapshotId",
+            "unique": false,
+            "columnNames": [
+              "snapshotId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_quota_attribution_items_snapshotId` ON `${TABLE_NAME}` (`snapshotId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "quota_snapshots",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "snapshotId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '0a186f2c11dbe7f05e1d99ea4ec641f0')"
+    ]
+  }
+}
