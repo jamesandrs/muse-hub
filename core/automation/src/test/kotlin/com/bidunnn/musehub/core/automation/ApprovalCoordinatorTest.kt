@@ -58,8 +58,15 @@ class ApprovalCoordinatorTest {
         override fun observeRules(accountId: String): Flow<List<ApprovalRuleEntity>> =
             MutableStateFlow(rules.filter { it.accountId == accountId })
 
-        override suspend fun getRules(accountId: String): List<ApprovalRuleEntity> =
-            rules.filter { it.accountId == accountId }
+        var failGetRulesOnce = false
+
+        override suspend fun getRules(accountId: String): List<ApprovalRuleEntity> {
+            if (failGetRulesOnce) {
+                failGetRulesOnce = false
+                error("boom")
+            }
+            return rules.filter { it.accountId == accountId }
+        }
 
         override suspend fun getAllRules(): List<ApprovalRuleEntity> = rules.toList()
         override suspend fun getRulesForAccounts(accountIds: List<String>): List<ApprovalRuleEntity> =
@@ -470,5 +477,40 @@ class ApprovalCoordinatorTest {
         val updated = h.approvalDao.audits.single()
         assertEquals(ApprovalDecision.ALLOW, updated.decision)
         assertEquals("executed", updated.outcomeStatus)
+    }
+
+    @Test fun missingExecutionCallbackTimesOutAndNextCardStillRuns() = runTest {
+        val h = harness()
+        h.coordinator.onExecuteInWebView = { _, approvalId, button, onResult ->
+            if (approvalId == "hang_1") {
+                // Simulates a WebView whose evaluateJavascript callback never fires.
+            } else {
+                h.executions += approvalId to button
+                onResult(true)
+            }
+        }
+        h.coordinator.handleCardDetected(request("hang_1", targetPath = "hang.md", detectedAtMs = 0L))
+        h.coordinator.handleCardDetected(request("after_1", targetPath = "after.md", detectedAtMs = 100L))
+        advanceTimeBy(10_000)
+        runCurrent()
+
+        assertEquals(listOf("after_1"), h.executions.map { it.first })
+        val hangRow = h.approvalDao.audits.single { it.approvalId == "hang_1" }
+        assertEquals(ApprovalDecision.FAILED, hangRow.decision)
+        assertEquals("failed", hangRow.outcomeStatus)
+        val afterRow = h.approvalDao.audits.single { it.approvalId == "after_1" }
+        assertEquals("executed", afterRow.outcomeStatus)
+    }
+
+    @Test fun processExceptionDoesNotStallAccountQueue() = runTest {
+        val h = harness()
+        h.approvalDao.failGetRulesOnce = true
+        h.coordinator.handleCardDetected(request("boom_1", targetPath = "boom.md", detectedAtMs = 0L))
+        h.coordinator.handleCardDetected(request("ok_1", targetPath = "ok.md", detectedAtMs = 100L))
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(listOf("ok_1"), h.executions.map { it.first })
+        assertEquals(listOf("ok_1"), h.approvalDao.audits.map { it.approvalId })
     }
 }

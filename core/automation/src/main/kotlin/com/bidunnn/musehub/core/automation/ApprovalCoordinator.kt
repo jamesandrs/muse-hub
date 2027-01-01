@@ -23,6 +23,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Singleton
 class ApprovalCoordinator @Inject constructor(
@@ -66,9 +67,13 @@ class ApprovalCoordinator @Inject constructor(
         val channel = queues.computeIfAbsent(accountId) {
             val created = Channel<WorkItem>(Channel.UNLIMITED)
             activeScope().launch {
-                for (work in created) {
-                    process(work)
-                    delay(CARD_SETTLE_DELAY_MS)
+                try {
+                    for (work in created) {
+                        runCatching { process(work) }
+                        delay(CARD_SETTLE_DELAY_MS)
+                    }
+                } finally {
+                    queues.remove(accountId, created)
                 }
             }
             created
@@ -377,20 +382,22 @@ class ApprovalCoordinator @Inject constructor(
 
     private suspend fun executeButton(accountId: String, approvalId: String, button: ButtonOption): Boolean {
         val executor = onExecuteInWebView ?: return false
-        return suspendCancellableCoroutine { cont ->
-            var resumed = false
-            val callback: (Boolean) -> Unit = { ok ->
-                if (!resumed) {
-                    resumed = true
-                    if (cont.isActive) cont.resume(ok)
+        return withTimeoutOrNull(EXECUTION_TIMEOUT_MS) {
+            suspendCancellableCoroutine { cont ->
+                var resumed = false
+                val callback: (Boolean) -> Unit = { ok ->
+                    if (!resumed) {
+                        resumed = true
+                        if (cont.isActive) cont.resume(ok)
+                    }
+                }
+                try {
+                    executor(accountId, approvalId, button, callback)
+                } catch (t: Throwable) {
+                    callback(false)
                 }
             }
-            try {
-                executor(accountId, approvalId, button, callback)
-            } catch (t: Throwable) {
-                callback(false)
-            }
-        }
+        } ?: false
     }
 
     private suspend fun writeAudit(
@@ -474,5 +481,6 @@ class ApprovalCoordinator @Inject constructor(
 
     companion object {
         private const val CARD_SETTLE_DELAY_MS = 500L
+        private const val EXECUTION_TIMEOUT_MS = 3_000L
     }
 }

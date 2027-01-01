@@ -1,7 +1,8 @@
 package com.bidunnn.musehub.core.automation
 
 object ApprovalWatcherScript {
-    fun build(isWatched: Boolean): String {
+    fun build(isWatched: Boolean, accountId: String = ""): String {
+        val accountSalt = accountId.replace("\\", "\\\\").replace("\"", "\\\"")
         val denyPattern = ApprovalTextRules.DENY_PATTERN
         val alwaysRecipPattern = ApprovalTextRules.ALWAYS_RECIPIENT_PATTERN
         val alwaysPattern = ApprovalTextRules.ALWAYS_PATTERN
@@ -35,6 +36,7 @@ var PAY_RE=/(stripe|checkout|purchase|payment|billing|credit card|pay now|[\u002
 var DEL_RE=/(permanently delete|permanent delete|delete account|delete repository|delete s3 bucket|drop database|wipe all|irreversible|cannot be undone|destroy)/i;
 var BANNER_RE=/\b(Review|Needs review|Approvals|perlu ditinjau)\b/i;
 var LABELS=["action","account","branch or ref","repository owner","repository","file path","commit","perpage"];
+var ACCOUNT_SALT="$accountSalt";
 var _origVis=null,_origHidden=null;
 try{_origVis=Object.getOwnPropertyDescriptor(Document.prototype,"visibilityState")||Object.getOwnPropertyDescriptor(document,"visibilityState");}catch(e){}
 try{_origHidden=Object.getOwnPropertyDescriptor(Document.prototype,"hidden")||Object.getOwnPropertyDescriptor(document,"hidden");}catch(e){}
@@ -134,7 +136,7 @@ function isStableId(id){return !!id&&!/^(radix|headlessui|:r|rc_|react-aria)/.te
 function idFor(el,strategy,fields,cat,btns){
   var explicit=el.getAttribute("data-approval-id")||el.getAttribute("data-maa-approval-id")||el.getAttribute("data-hatch-approval-id")||(isStableId(el.id)?el.id:"");
   if(explicit)return explicit;
-  var base=[strategy,(fields["action"]||"").trim(),repoOf(fields),(fields["branch or ref"]||"").trim(),(fields["file path"]||"").trim(),cat,btns.slice().sort().join(",")].join("|");
+  var base=[ACCOUNT_SALT,strategy,(fields["action"]||"").trim(),repoOf(fields),(fields["branch or ref"]||"").trim(),(fields["file path"]||"").trim(),cat,btns.slice().sort().join(",")].join("|");
   var fp=fnv1a(base);
   var st=_nodeState.get(el);
   if(!st||st.fp!==fp){st={fp:fp,nonce:++_nonceSeq};_nodeState.set(el,st);}

@@ -60,6 +60,14 @@ class ApprovalWatcherScriptTest {
         assertFalse("Bare delete must never be a permanent-delete pattern", js.contains("DEL_RE=/delete"))
     }
 
+    @Test fun fallbackApprovalIdsAreSaltedPerAccount() {
+        val a = ApprovalWatcherScript.build(isWatched = true, accountId = "acc_a")
+        val b = ApprovalWatcherScript.build(isWatched = true, accountId = "acc_b")
+        assertFalse("Different accounts must not share fallback fingerprint input", a == b)
+        assertTrue(a.contains("ACCOUNT_SALT=\"acc_a\""))
+        assertTrue(b.contains("ACCOUNT_SALT=\"acc_b\""))
+    }
+
     @Test fun recognizesActionButtonsAndExposesImmediateToggle() {
         val js = ApprovalWatcherScript.build(isWatched = true)
         assertTrue(js.contains("ACTION_ALLOW"))

@@ -47,7 +47,7 @@ object ApprovalBridge {
             }
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addDocumentStartJavaScript(webView, ApprovalWatcherScript.build(isWatched), ALLOWED_ORIGINS)
+            WebViewCompat.addDocumentStartJavaScript(webView, ApprovalWatcherScript.build(isWatched, accountId), ALLOWED_ORIGINS)
         }
     }
 
