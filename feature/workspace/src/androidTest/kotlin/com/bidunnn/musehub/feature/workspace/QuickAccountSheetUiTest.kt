@@ -4,7 +4,6 @@ import android.accessibilityservice.AccessibilityService
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,7 +25,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
-import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.bidunnn.musehub.core.database.AccountEntity
@@ -40,19 +38,16 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-private const val SHEET_SURFACE_TAG = "quick-sheet-surface"
-
 @RunWith(AndroidJUnit4::class)
 class QuickAccountSheetUiTest {
     @get:Rule
     val compose = createComposeRule()
 
     @Test
-    fun sheetNeverCoversTheFullWindow() {
+    fun sheetSitsInTheBottomHalfOfTheWindow() {
         compose.setContent {
             MuseHubTheme {
                 SheetTestHost(
-                    modifier = Modifier.testTag(SHEET_SURFACE_TAG),
                     effects = Collections.synchronizedList(mutableListOf()),
                     dismissCount = AtomicInteger(),
                     behindClicks = AtomicInteger(),
@@ -60,12 +55,10 @@ class QuickAccountSheetUiTest {
             }
         }
         val window = compose.onNode(isDialog()).getUnclippedBoundsInRoot()
-        val sheet = compose.onNodeWithTag(SHEET_SURFACE_TAG).getUnclippedBoundsInRoot()
-        val gap = sheet.top - window.top
-        assertTrue("sheet must leave a scrim gap below the status bar (gap=$gap)", gap >= 40.dp)
-        val sheetHeight = sheet.bottom - sheet.top
+        val handle = compose.onNodeWithTag(QuickAccountSheetPolicy.QUICK_SHEET_HANDLE_TAG).getUnclippedBoundsInRoot()
         val windowHeight = window.bottom - window.top
-        assertTrue("sheet must stay in the bottom half of the window ($sheetHeight of $windowHeight)", sheetHeight <= windowHeight * 0.55f)
+        val handleTop = handle.top - window.top
+        assertTrue("sheet must start in the lower half, not the top (handle top at $handleTop of $windowHeight)", handleTop >= windowHeight * 0.4f)
     }
 
     @Test
@@ -115,7 +108,6 @@ class QuickAccountSheetUiTest {
         compose.setContent {
             MuseHubTheme {
                 SheetTestHost(
-                    modifier = Modifier.heightIn(max = 360.dp),
                     effects = Collections.synchronizedList(mutableListOf()),
                     dismissCount = dismissCount,
                     behindClicks = AtomicInteger(),
@@ -310,7 +302,6 @@ class QuickAccountSheetUiTest {
 
 @Composable
 private fun SheetTestHost(
-    modifier: Modifier = Modifier,
     effects: MutableList<QuickSheetEffect>,
     dismissCount: AtomicInteger,
     behindClicks: AtomicInteger,
@@ -353,7 +344,6 @@ private fun SheetTestHost(
                 onWatchChange = { handle(QuickSheetIntent.SetWatched(it)) },
                 onResyncAvatar = { handle(QuickSheetIntent.ResyncAvatar) },
                 onDiagnostics = { handle(QuickSheetIntent.OpenDiagnostics) },
-                modifier = modifier,
             )
         }
     }

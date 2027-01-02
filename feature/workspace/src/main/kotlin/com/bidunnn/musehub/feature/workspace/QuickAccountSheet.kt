@@ -64,7 +64,6 @@ fun QuickAccountSheet(
     onWatchChange: (Boolean) -> Unit,
     onResyncAvatar: () -> Unit,
     onDiagnostics: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val colors = MuseHubTheme.colors
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
@@ -74,7 +73,6 @@ fun QuickAccountSheet(
     )
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        modifier = modifier.heightIn(max = QuickAccountSheetPolicy.sheetMaxHeight(windowHeight)),
         containerColor = colors.bgSurface,
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         sheetState = sheetState,
@@ -82,38 +80,43 @@ fun QuickAccountSheet(
         dragHandle = null,
         contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom) },
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag(QuickAccountSheetPolicy.QUICK_SHEET_HANDLE_TAG),
-            contentAlignment = Alignment.Center,
-        ) {
+        // The cap belongs on the sheet content: Material 3 measures the sheet inside a full-height,
+        // top-aligned container and only then offsets it downward, so capping the sheet node itself
+        // would shrink that container and pin the sheet to the top of the window.
+        Column(Modifier.fillMaxWidth().heightIn(max = QuickAccountSheetPolicy.sheetMaxHeight(windowHeight))) {
             Box(
                 Modifier
-                    .width(32.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(colors.borderStrong),
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag(QuickAccountSheetPolicy.QUICK_SHEET_HANDLE_TAG),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier
+                        .width(32.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(colors.borderStrong),
+                )
+            }
+            QuickAccountSheetContent(
+                current = current,
+                accounts = accounts,
+                warmIds = warmIds,
+                onSwitch = onSwitch,
+                onSleepAndClose = onSleepAndClose,
+                onKeepWarmHome = onKeepWarmHome,
+                onOpenSpoof = onOpenSpoof,
+                onOpenNetwork = onOpenNetwork,
+                onReload = onReload,
+                onGoHome = onGoHome,
+                onImportSession = onImportSession,
+                onLevelChange = onLevelChange,
+                onWatchChange = onWatchChange,
+                onResyncAvatar = onResyncAvatar,
+                onDiagnostics = onDiagnostics,
             )
         }
-        QuickAccountSheetContent(
-            current = current,
-            accounts = accounts,
-            warmIds = warmIds,
-            onSwitch = onSwitch,
-            onSleepAndClose = onSleepAndClose,
-            onKeepWarmHome = onKeepWarmHome,
-            onOpenSpoof = onOpenSpoof,
-            onOpenNetwork = onOpenNetwork,
-            onReload = onReload,
-            onGoHome = onGoHome,
-            onImportSession = onImportSession,
-            onLevelChange = onLevelChange,
-            onWatchChange = onWatchChange,
-            onResyncAvatar = onResyncAvatar,
-            onDiagnostics = onDiagnostics,
-        )
     }
 }
 
