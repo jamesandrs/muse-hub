@@ -1084,7 +1084,6 @@ class WebViewPool @Inject constructor(
         val s = webView.settings
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
-        s.databaseEnabled = true
         s.allowFileAccess = false
         s.allowContentAccess = true
         s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW

@@ -301,7 +301,7 @@ class TunnelManager @Inject constructor(
                 val confText = bindingValue?.confText
                 if (confText != null) {
                     val started = requestWireGuardConnect(
-                        conflict.requestedAccountId, confText, bindingValue?.fileName ?: "wireguard.conf",
+                        conflict.requestedAccountId, confText, bindingValue.fileName,
                         conflict.requestedRegionPresetId, allowAnySupported = false,
                     )
                     if (started is TunnelConnectResult.Started && started.state is TunnelState.VerifiedConnected) {

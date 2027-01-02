@@ -123,8 +123,9 @@ class VpnTunnelCoordinatorTest {
         val all = listOf(s1, s2)
         val plan1 = VpnTunnelCoordinator.planConnect(s1, all, null, VpnTunnelMode.SLOT_LOOPBACK)
         assertTrue(plan1 is TunnelConnectPlan.SlotLoopback)
-        assertEquals(1, (plan1 as TunnelConnectPlan.SlotLoopback).slotIndex)
-        assertEquals(18191, (plan1 as TunnelConnectPlan.SlotLoopback).port)
+        val loopback1 = plan1 as TunnelConnectPlan.SlotLoopback
+        assertEquals(1, loopback1.slotIndex)
+        assertEquals(18191, loopback1.port)
         val plan2 = VpnTunnelCoordinator.planConnect(s2, all, ActiveTunnel("cfg-x", "SG", setOf("slot-1")), VpnTunnelMode.SLOT_LOOPBACK)
         assertTrue(plan2 is TunnelConnectPlan.SlotLoopback)
         assertEquals(18192, (plan2 as TunnelConnectPlan.SlotLoopback).port)

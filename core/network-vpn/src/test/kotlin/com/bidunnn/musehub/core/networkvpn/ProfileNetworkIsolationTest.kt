@@ -159,8 +159,9 @@ class ProfileNetworkIsolationTest {
         assertNotNull(idAafter)
         assertNotEquals(idBbefore, idAafter)
         assertEquals(idBbefore, idBafter)
-        assertEquals("shared.conf", (cloned as AppResult.Success).value?.fileName)
-        assertTrue((cloned as AppResult.Success).value?.confText?.contains("SHARED") == true)
+        val clonedBinding = cloned.value
+        assertEquals("shared.conf", clonedBinding?.fileName)
+        assertTrue(clonedBinding?.confText?.contains("SHARED") == true)
     }
 
     @Test fun legacyBindingWithoutConfigIdDecodesToDeterministicLegacyIdAndGroups() = runTest {

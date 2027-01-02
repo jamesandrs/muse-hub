@@ -82,7 +82,7 @@ class ApprovalCoordinatorTest {
             rules.add(rule)
         }
 
-        override suspend fun upsertRules(items: List<ApprovalRuleEntity>) { items.forEach { upsertRule(it) } }
+        override suspend fun upsertRules(rules: List<ApprovalRuleEntity>) { rules.forEach { upsertRule(it) } }
         override suspend fun deleteRule(id: String) { rules.removeAll { it.id == id } }
         override suspend fun deleteRulesForAccounts(accountIds: List<String>) { rules.removeAll { it.accountId in accountIds } }
 

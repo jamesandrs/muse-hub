@@ -69,7 +69,7 @@ class ProfileNetworkBindingStore @Inject constructor(
             val loaded = vault.getAll(refs)
             if (loaded is AppResult.Success) {
                 for (entry in loaded.value) {
-                    val decoded = runCatching { json.decodeFromString<WireGuardConfBinding>(entry.value ?: continue) }.getOrNull()
+                    val decoded = runCatching { json.decodeFromString<WireGuardConfBinding>(entry.value) }.getOrNull()
                         ?: continue
                     if (effectiveConfigId(decoded).removePrefix("legacy_") == fingerprint ||
                         TunnelConfigIdentity.fingerprint(decoded.confText) == fingerprint
