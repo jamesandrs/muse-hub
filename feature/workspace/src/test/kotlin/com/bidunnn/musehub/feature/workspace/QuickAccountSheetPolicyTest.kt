@@ -10,10 +10,10 @@ import org.junit.Test
 
 class QuickAccountSheetPolicyTest {
     @Test
-    fun sheetDisablesPartialExpansionAndOuterDragGestures() {
+    fun sheetEnablesDragGesturesAndSkipsPartialExpansion() {
         val config = QuickAccountSheetPolicy.modalConfig
-        assertTrue("sheet must open expanded so scroll/tap hit-testing is stable", config.skipPartiallyExpanded)
-        assertFalse("sheet drag must not steal row taps or collapse the sheet", config.sheetGesturesEnabled)
+        assertTrue("sheet must open expanded", config.skipPartiallyExpanded)
+        assertTrue("sheet drag must dismiss the quick account sheet", config.sheetGesturesEnabled)
     }
 
     @Test

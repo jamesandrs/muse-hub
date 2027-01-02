@@ -56,8 +56,11 @@ data class QuickSheetReduction(
 object QuickAccountSheetPolicy {
     val modalConfig = QuickSheetModalConfig(
         skipPartiallyExpanded = true,
-        sheetGesturesEnabled = false,
+        sheetGesturesEnabled = true,
     )
+    const val QUICK_SHEET_HANDLE_TAG = "quick-sheet-handle"
+    const val QUICK_SHEET_BODY_TAG = "quick-sheet-body"
+    const val QUICK_SHEET_WATCH_TAG = "quick-sheet-watch"
     const val WARM_LABEL_MAX_LINES = 1
     val WARM_LABEL_OVERFLOW = TextOverflow.Ellipsis
 
