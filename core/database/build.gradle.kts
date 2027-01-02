@@ -24,9 +24,6 @@ android {
             isIncludeAndroidResources = true
         }
     }
-    sourceSets {
-        getByName("test").assets.srcDir("$projectDir/schemas")
-    }
 }
 
 dependencies {
@@ -41,7 +38,4 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
-    testImplementation(libs.robolectric)
-    testImplementation(libs.androidx.test.core)
-    testImplementation(libs.androidx.room.testing)
 }
