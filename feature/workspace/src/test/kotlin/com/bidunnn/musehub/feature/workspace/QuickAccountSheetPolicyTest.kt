@@ -18,11 +18,13 @@ class QuickAccountSheetPolicyTest {
     }
 
     @Test
-    fun sheetNeverCoversTheWholeWindow() {
-        assertEquals(0.9f, QuickAccountSheetPolicy.SHEET_MAX_HEIGHT_FRACTION, 0.0001f)
+    fun sheetTakesTheBottomHalfOfTheWindow() {
+        assertEquals(0.5f, QuickAccountSheetPolicy.SHEET_MAX_HEIGHT_FRACTION, 0.0001f)
+        assertEquals(400.dp, QuickAccountSheetPolicy.sheetMaxHeight(800.dp))
+        assertEquals(320.dp, QuickAccountSheetPolicy.sheetMaxHeight(640.dp))
         listOf(640, 800, 1000).forEach { window ->
             val gap = window.dp - QuickAccountSheetPolicy.sheetMaxHeight(window.dp)
-            assertTrue("sheet must leave a visible scrim gap on a ${window}dp window (gap=$gap)", gap >= 48.dp)
+            assertTrue("sheet must leave the top half as scrim on a ${window}dp window (gap=$gap)", gap >= 48.dp)
         }
     }
 

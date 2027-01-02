@@ -63,8 +63,8 @@ object QuickAccountSheetPolicy {
     const val QUICK_SHEET_BODY_TAG = "quick-sheet-body"
     const val QUICK_SHEET_WATCH_TAG = "quick-sheet-watch"
 
-    /** Sheet never covers the whole window; the leftover strip is the scrim above the 26dp corners. */
-    const val SHEET_MAX_HEIGHT_FRACTION = 0.9f
+    /** Quick sheet lives in the bottom half; the top half stays scrim over the chat. */
+    const val SHEET_MAX_HEIGHT_FRACTION = 0.5f
     const val WARM_LABEL_MAX_LINES = 1
     val WARM_LABEL_OVERFLOW = TextOverflow.Ellipsis
 

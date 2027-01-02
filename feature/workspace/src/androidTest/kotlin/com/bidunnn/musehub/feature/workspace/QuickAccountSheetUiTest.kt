@@ -65,7 +65,7 @@ class QuickAccountSheetUiTest {
         assertTrue("sheet must leave a scrim gap below the status bar (gap=$gap)", gap >= 40.dp)
         val sheetHeight = sheet.bottom - sheet.top
         val windowHeight = window.bottom - window.top
-        assertTrue("sheet must not cover the whole window ($sheetHeight of $windowHeight)", sheetHeight <= windowHeight * 0.95f)
+        assertTrue("sheet must stay in the bottom half of the window ($sheetHeight of $windowHeight)", sheetHeight <= windowHeight * 0.55f)
     }
 
     @Test
