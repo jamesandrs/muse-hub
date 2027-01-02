@@ -7,7 +7,7 @@ import com.bidunnn.musehub.core.common.quota.QuotaBonusFormatter
 import com.bidunnn.musehub.core.common.quota.QuotaPreviousSnapshot
 import com.bidunnn.musehub.core.common.quota.QuotaPriorValues
 import com.bidunnn.musehub.core.common.quota.QuotaReadingMerge
-import com.bidunnn.musehub.core.common.quota.QuotaSourceStatus
+import com.bidunnn.musehub.core.common.quota.QuotaSnapshotPolicy
 import java.time.Clock
 import java.util.UUID
 import javax.inject.Inject
@@ -37,7 +37,7 @@ class QuotaRepository @Inject constructor(
         val nowMs = clock.millis()
         return database.withTransaction {
             val previous = quotaDao.getLatestForAccount(accountId)
-            if (previous != null && reading.capturedAtMs <= previous.capturedAtMs) {
+            if (!QuotaSnapshotPolicy.shouldReplace(previous?.capturedAtMs, reading.capturedAtMs)) {
                 return@withTransaction false
             }
             val prior = previous?.let {
@@ -62,17 +62,7 @@ class QuotaRepository @Inject constructor(
                 )
             }
             val resolved = QuotaAttributionResolver.resolve(merged, prevSnapshot)
-            val resetMs = merged.resetAtUtcMs
-            val sourceStatus = when {
-                resetMs != null && nowMs >= resetMs -> QuotaSourceStatus.AWAITING_RESET_SYNC
-                merged.weeklyFreePercent == null &&
-                    merged.bonusRemainingValue == null &&
-                    merged.bonusRawText.isNullOrBlank() &&
-                    merged.bonusPercentRemaining == null &&
-                    merged.bonusLeftText.isNullOrBlank() ->
-                    QuotaSourceStatus.UNAVAILABLE
-                else -> QuotaSourceStatus.FRESH
-            }
+            val sourceStatus = QuotaSnapshotPolicy.sourceStatus(merged, nowMs)
             val snapshotId = UUID.randomUUID().toString()
             val snapshot = QuotaSnapshotEntity(
                 id = snapshotId,
