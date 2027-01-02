@@ -44,9 +44,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -126,10 +127,18 @@ fun WorkspaceRoute(
     var quickSheetUi by remember { mutableStateOf(QuickSheetUiState()) }
     var showDownloadsSheet by remember { mutableStateOf(false) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
-    val quickSheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = QuickAccountSheetPolicy.modalConfig.skipPartiallyExpanded,
+    val quickSheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = if (QuickAccountSheetPolicy.modalConfig.skipPartiallyExpanded) {
+            setOf(SheetValue.Hidden, SheetValue.Expanded)
+        } else {
+            setOf(SheetValue.Hidden, SheetValue.PartiallyExpanded, SheetValue.Expanded)
+        },
     )
-    val diagSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val diagSheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
     var appliedDark by remember(accountId) { mutableStateOf(isDark) }
     LaunchedEffect(accountId, isDark) {
         if (appliedDark != isDark) {

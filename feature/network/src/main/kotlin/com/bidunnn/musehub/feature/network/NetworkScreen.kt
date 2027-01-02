@@ -27,13 +27,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,8 +52,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -88,7 +91,7 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
     var showProxyPanel by remember { mutableStateOf(false) }
     var showManualWg by remember { mutableStateOf(false) }
     var showRegionSheet by remember { mutableStateOf(false) }
-    var warpPlusInput by remember { mutableStateOf("") }
+    val warpPlusState = rememberTextFieldState()
     var pendingAction by remember { mutableStateOf<PendingAction?>(null) }
     var pendingConfUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -431,23 +434,25 @@ fun NetworkRoute(viewModel: NetworkViewModel = hiltViewModel()) {
                         style = MuseHubTextStyles.Meta,
                         color = colors.textSecondary,
                     )
-                    MuseOutlinedField(
-                        value = warpPlusInput,
-                        onValueChange = { warpPlusInput = it },
+                    MuseSecureField(
+                        state = warpPlusState,
                         label = "Key",
                         placeholder = "XXXXXXXX-XXXXXXXX-XXXXXXXX",
                         modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
-                        visualTransformation = PasswordVisualTransformation(),
                     )
                     ActionButton(
                         "Save",
                         colors.ctaContainer,
                         colors.ctaOnContainer,
-                        selectedAccount != null && warpPlusInput.isNotBlank(),
+                        selectedAccount != null && warpPlusState.text.isNotBlank(),
                         Modifier.fillMaxWidth(),
                     ) {
-                        selectedAccount?.let { viewModel.saveWarpPlusLicense(it, warpPlusInput) { warpPlusInput = "" } }
+                        selectedAccount?.let {
+                            viewModel.saveWarpPlusLicense(it, warpPlusState.text.toString()) {
+                                warpPlusState.setTextAndPlaceCursorAtEnd("")
+                            }
+                        }
                     }
                 }
                 HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
@@ -621,9 +626,7 @@ private fun MuseOutlinedField(
     singleLine: Boolean = true,
     maxLines: Int = if (singleLine) 1 else 4,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
-    val colors = MuseHubTheme.colors
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -632,24 +635,47 @@ private fun MuseOutlinedField(
         singleLine = singleLine,
         maxLines = maxLines,
         keyboardOptions = keyboardOptions,
-        visualTransformation = visualTransformation,
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = colors.textPrimary,
-            unfocusedTextColor = colors.textPrimary,
-            disabledTextColor = colors.textTertiary,
-            focusedContainerColor = colors.bgWell,
-            unfocusedContainerColor = colors.bgWell,
-            disabledContainerColor = colors.bgWell,
-            cursorColor = colors.textPrimary,
-            focusedBorderColor = colors.borderStrong,
-            unfocusedBorderColor = colors.borderSubtle,
-            disabledBorderColor = colors.borderSubtle,
-            focusedLabelColor = colors.textSecondary,
-            unfocusedLabelColor = colors.textTertiary,
-            focusedPlaceholderColor = colors.textTertiary,
-            unfocusedPlaceholderColor = colors.textTertiary,
-        ),
+        colors = museFieldColors(),
         modifier = modifier,
+    )
+}
+
+@Composable
+private fun MuseSecureField(
+    state: TextFieldState,
+    label: String,
+    modifier: Modifier,
+    placeholder: String? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+) {
+    OutlinedSecureTextField(
+        state = state,
+        label = { Text(label) },
+        placeholder = placeholder?.let { { Text(it) } },
+        keyboardOptions = keyboardOptions,
+        colors = museFieldColors(),
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun museFieldColors(): TextFieldColors {
+    val colors = MuseHubTheme.colors
+    return OutlinedTextFieldDefaults.colors(
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary,
+        disabledTextColor = colors.textTertiary,
+        focusedContainerColor = colors.bgWell,
+        unfocusedContainerColor = colors.bgWell,
+        disabledContainerColor = colors.bgWell,
+        cursorColor = colors.textPrimary,
+        focusedBorderColor = colors.borderStrong,
+        unfocusedBorderColor = colors.borderSubtle,
+        disabledBorderColor = colors.borderSubtle,
+        focusedLabelColor = colors.textSecondary,
+        unfocusedLabelColor = colors.textTertiary,
+        focusedPlaceholderColor = colors.textTertiary,
+        unfocusedPlaceholderColor = colors.textTertiary,
     )
 }
 
