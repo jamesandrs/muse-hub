@@ -44,21 +44,31 @@ class QuickAccountSheetUiTest {
     val compose = createComposeRule()
 
     @Test
-    fun sheetSitsInTheBottomHalfOfTheWindow() {
+    fun opensHalfHeightThenSwipeUpExpandsFully() {
+        val dismissCount = AtomicInteger()
         compose.setContent {
             MuseHubTheme {
                 SheetTestHost(
                     effects = Collections.synchronizedList(mutableListOf()),
-                    dismissCount = AtomicInteger(),
+                    dismissCount = dismissCount,
                     behindClicks = AtomicInteger(),
                 )
             }
         }
         val window = compose.onNode(isDialog()).getUnclippedBoundsInRoot()
-        val handle = compose.onNodeWithTag(QuickAccountSheetPolicy.QUICK_SHEET_HANDLE_TAG).getUnclippedBoundsInRoot()
         val windowHeight = window.bottom - window.top
-        val handleTop = handle.top - window.top
-        assertTrue("sheet must start in the lower half, not the top (handle top at $handleTop of $windowHeight)", handleTop >= windowHeight * 0.4f)
+        val handleTest = compose.onNodeWithTag(QuickAccountSheetPolicy.QUICK_SHEET_HANDLE_TAG)
+        val openTop = handleTest.getUnclippedBoundsInRoot().top - window.top
+        assertTrue("sheet must open around half height (handle at $openTop of $windowHeight)", openTop >= windowHeight * 0.4f)
+
+        handleTest.performTouchInput {
+            swipeUp(startY = bottom - 10f, endY = top - 800f, durationMillis = 300)
+        }
+        compose.waitUntil(5_000) {
+            handleTest.getUnclippedBoundsInRoot().top - window.top <= windowHeight * 0.25f
+        }
+        assertTrue("swiping up must not dismiss the sheet", dismissCount.get() == 0)
+        handleTest.assertIsDisplayed()
     }
 
     @Test

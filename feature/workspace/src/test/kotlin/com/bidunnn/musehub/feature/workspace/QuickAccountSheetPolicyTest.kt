@@ -1,7 +1,6 @@
 package com.bidunnn.musehub.feature.workspace
 
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.bidunnn.musehub.core.database.AutoApproveLevel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,21 +10,10 @@ import org.junit.Test
 
 class QuickAccountSheetPolicyTest {
     @Test
-    fun sheetEnablesDragGesturesAndSkipsPartialExpansion() {
+    fun sheetOpensHalfHeightAndDismissesByDrag() {
         val config = QuickAccountSheetPolicy.modalConfig
-        assertTrue("sheet must open expanded", config.skipPartiallyExpanded)
+        assertFalse("sheet must open half-height and expand only on swipe up", config.skipPartiallyExpanded)
         assertTrue("sheet drag must dismiss the quick account sheet", config.sheetGesturesEnabled)
-    }
-
-    @Test
-    fun sheetTakesTheBottomHalfOfTheWindow() {
-        assertEquals(0.5f, QuickAccountSheetPolicy.SHEET_MAX_HEIGHT_FRACTION, 0.0001f)
-        assertEquals(400.dp, QuickAccountSheetPolicy.sheetMaxHeight(800.dp))
-        assertEquals(320.dp, QuickAccountSheetPolicy.sheetMaxHeight(640.dp))
-        listOf(640, 800, 1000).forEach { window ->
-            val gap = window.dp - QuickAccountSheetPolicy.sheetMaxHeight(window.dp)
-            assertTrue("sheet must leave the top half as scrim on a ${window}dp window (gap=$gap)", gap >= 48.dp)
-        }
     }
 
     @Test

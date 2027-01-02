@@ -1,7 +1,6 @@
 package com.bidunnn.musehub.feature.workspace
 
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import com.bidunnn.musehub.core.database.AutoApproveLevel
 
 data class QuickSheetModalConfig(
@@ -56,21 +55,17 @@ data class QuickSheetReduction(
 
 object QuickAccountSheetPolicy {
     val modalConfig = QuickSheetModalConfig(
-        skipPartiallyExpanded = true,
+        skipPartiallyExpanded = false,
         sheetGesturesEnabled = true,
     )
     const val QUICK_SHEET_HANDLE_TAG = "quick-sheet-handle"
     const val QUICK_SHEET_BODY_TAG = "quick-sheet-body"
     const val QUICK_SHEET_WATCH_TAG = "quick-sheet-watch"
 
-    /** Quick sheet lives in the bottom half; the top half stays scrim over the chat. */
-    const val SHEET_MAX_HEIGHT_FRACTION = 0.5f
     const val WARM_LABEL_MAX_LINES = 1
     val WARM_LABEL_OVERFLOW = TextOverflow.Ellipsis
 
     fun warmChipLabel(displayName: String): String = displayName
-
-    fun sheetMaxHeight(windowHeight: Dp): Dp = windowHeight * SHEET_MAX_HEIGHT_FRACTION
 
     fun reduce(state: QuickSheetUiState, intent: QuickSheetIntent): QuickSheetReduction = when (intent) {
         QuickSheetIntent.OpenSheet -> QuickSheetReduction(state.copy(sheetVisible = true))

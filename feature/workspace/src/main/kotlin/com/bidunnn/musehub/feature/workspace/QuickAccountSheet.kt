@@ -32,8 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -66,10 +64,13 @@ fun QuickAccountSheet(
     onDiagnostics: () -> Unit,
 ) {
     val colors = MuseHubTheme.colors
-    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        enabledValues = if (QuickAccountSheetPolicy.modalConfig.skipPartiallyExpanded) {
+            setOf(SheetValue.Hidden, SheetValue.Expanded)
+        } else {
+            setOf(SheetValue.Hidden, SheetValue.PartiallyExpanded, SheetValue.Expanded)
+        },
     )
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -80,43 +81,38 @@ fun QuickAccountSheet(
         dragHandle = null,
         contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom) },
     ) {
-        // The cap belongs on the sheet content: Material 3 measures the sheet inside a full-height,
-        // top-aligned container and only then offsets it downward, so capping the sheet node itself
-        // would shrink that container and pin the sheet to the top of the window.
-        Column(Modifier.fillMaxWidth().heightIn(max = QuickAccountSheetPolicy.sheetMaxHeight(windowHeight))) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag(QuickAccountSheetPolicy.QUICK_SHEET_HANDLE_TAG),
+            contentAlignment = Alignment.Center,
+        ) {
             Box(
                 Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag(QuickAccountSheetPolicy.QUICK_SHEET_HANDLE_TAG),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    Modifier
-                        .width(32.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(colors.borderStrong),
-                )
-            }
-            QuickAccountSheetContent(
-                current = current,
-                accounts = accounts,
-                warmIds = warmIds,
-                onSwitch = onSwitch,
-                onSleepAndClose = onSleepAndClose,
-                onKeepWarmHome = onKeepWarmHome,
-                onOpenSpoof = onOpenSpoof,
-                onOpenNetwork = onOpenNetwork,
-                onReload = onReload,
-                onGoHome = onGoHome,
-                onImportSession = onImportSession,
-                onLevelChange = onLevelChange,
-                onWatchChange = onWatchChange,
-                onResyncAvatar = onResyncAvatar,
-                onDiagnostics = onDiagnostics,
+                    .width(32.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(colors.borderStrong),
             )
         }
+        QuickAccountSheetContent(
+            current = current,
+            accounts = accounts,
+            warmIds = warmIds,
+            onSwitch = onSwitch,
+            onSleepAndClose = onSleepAndClose,
+            onKeepWarmHome = onKeepWarmHome,
+            onOpenSpoof = onOpenSpoof,
+            onOpenNetwork = onOpenNetwork,
+            onReload = onReload,
+            onGoHome = onGoHome,
+            onImportSession = onImportSession,
+            onLevelChange = onLevelChange,
+            onWatchChange = onWatchChange,
+            onResyncAvatar = onResyncAvatar,
+            onDiagnostics = onDiagnostics,
+        )
     }
 }
 
