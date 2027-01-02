@@ -16,8 +16,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -39,13 +40,36 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+private const val SHEET_SURFACE_TAG = "quick-sheet-surface"
+
 @RunWith(AndroidJUnit4::class)
 class QuickAccountSheetUiTest {
     @get:Rule
     val compose = createComposeRule()
 
     @Test
-    fun swipeDownOnHandleDismissesSheetWhenContentFits() {
+    fun sheetNeverCoversTheFullWindow() {
+        compose.setContent {
+            MuseHubTheme {
+                SheetTestHost(
+                    modifier = Modifier.testTag(SHEET_SURFACE_TAG),
+                    effects = Collections.synchronizedList(mutableListOf()),
+                    dismissCount = AtomicInteger(),
+                    behindClicks = AtomicInteger(),
+                )
+            }
+        }
+        val window = compose.onNode(isDialog()).getUnclippedBoundsInRoot()
+        val sheet = compose.onNodeWithTag(SHEET_SURFACE_TAG).getUnclippedBoundsInRoot()
+        val gap = sheet.top - window.top
+        assertTrue("sheet must leave a scrim gap below the status bar (gap=$gap)", gap >= 40.dp)
+        val sheetHeight = sheet.bottom - sheet.top
+        val windowHeight = window.bottom - window.top
+        assertTrue("sheet must not cover the whole window ($sheetHeight of $windowHeight)", sheetHeight <= windowHeight * 0.95f)
+    }
+
+    @Test
+    fun swipeDownOnHandleDismissesSheet() {
         val dismissCount = AtomicInteger()
         val behindClicks = AtomicInteger()
         compose.setContent {
@@ -67,7 +91,7 @@ class QuickAccountSheetUiTest {
     }
 
     @Test
-    fun swipeDownOnBodyDismissesSheetWhenContentFits() {
+    fun swipeDownOnBodyDismissesSheet() {
         val dismissCount = AtomicInteger()
         compose.setContent {
             MuseHubTheme {
